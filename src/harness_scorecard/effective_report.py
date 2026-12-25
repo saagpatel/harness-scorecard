@@ -35,9 +35,14 @@ if TYPE_CHECKING:
 
 _HOOK_KEYS = ("disableAllHooks", "hooksEnabled")
 NOT_READ = (
-    "organization (managed) settings; command-line --settings; plugins and their hooks",
-    "environment variables; whether the project folder is trusted; git tracking of the local file",
-    "keys the checks do not read; the project's own rules, agents, skills and CLAUDE.md",
+    "organization (managed) settings",
+    "command-line --settings",
+    "plugins and their hooks",
+    "environment variables",
+    "whether the project folder is trusted",
+    "whether settings.local.json is tracked by git",
+    "keys the checks do not read",
+    "the project's own rules, agents, skills and CLAUDE.md",
     "the known limits of the ordinary scan apply to the home result",
 )
 
@@ -85,8 +90,16 @@ def find_weakening(
         left = load_effective(eff.project, home=home, without=list(dict.fromkeys([*first, *rest])))
         card = _score(left.config, policy, credit_detected=credit_detected, hooks_off=_off(left))
         if _rank(card) > _rank(base) and left.removed:
-            where = Weakening(tuple(left.removed), card.grade, card.overall_score)
-            found.append((_rank(card), where))
+            names = list(left.removed)
+            for extra in left.removed[1:]:  # drop a named key whose removal changes nothing
+                trial = [n for n in names if n != extra]
+                again = load_effective(eff.project, home=home, without=trial)
+                score = _score(
+                    again.config, policy, credit_detected=credit_detected, hooks_off=_off(again)
+                )
+                if _rank(score) == _rank(card):
+                    names = trial
+            found.append((_rank(card), Weakening(tuple(names), card.grade, card.overall_score)))
     found.sort(key=lambda item: item[0], reverse=True)
     return [weakening for _, weakening in found]
 

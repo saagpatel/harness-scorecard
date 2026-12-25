@@ -32,6 +32,7 @@ from harness_scorecard.explain import (
 from harness_scorecard.fleet import (
     FleetError,
     FleetReport,
+    rank_worst_first,
     render_fleet_console,
     render_fleet_json,
 )
@@ -104,7 +105,8 @@ def _build_parser() -> argparse.ArgumentParser:
         "--badge",
         dest="badge_out",
         metavar="FILE",
-        help="Also write a flat SVG grade badge to FILE (for a repo README).",
+        help="Also write a flat SVG grade badge to FILE (for a repo README). Refused with "
+        "--effective, since a badge cannot say the grade is an effective one.",
     )
     scan.add_argument(
         "--summary",
@@ -183,7 +185,8 @@ def _build_parser() -> argparse.ArgumentParser:
     fleet.add_argument(
         "paths",
         nargs="+",
-        help="Harness directories to grade (globs welcome, e.g. ~/.claude ~/Projects/*/.claude).",
+        help="Harness directories to grade (globs welcome, e.g. ~/.claude ~/Projects/*/.claude); "
+        "with --effective, project folders such as ~/Projects/*/.",
     )
     fleet.add_argument(
         "--type",
@@ -197,6 +200,19 @@ def _build_parser() -> argparse.ArgumentParser:
         choices=["console", "json"],
         default="console",
         help="Output format for stdout (default: console).",
+    )
+    fleet.add_argument(
+        "--effective",
+        action="store_true",
+        help="Treat each path as one project folder and grade your home setup after its "
+        "overrides. Ranks worst first and names the file and key that weaken each project most. "
+        "A folder the loader refuses is listed with its reason, not graded.",
+    )
+    fleet.add_argument(
+        "--home",
+        metavar="DIR",
+        help="With --effective: the Claude home folder holding the user settings "
+        "(default: ~/.claude).",
     )
     fleet.add_argument(
         "--min-grade",
@@ -421,17 +437,31 @@ def _run_diff(args: argparse.Namespace) -> int:
 
 
 def _run_fleet(args: argparse.Namespace) -> int:
+    if args.home is not None and not args.effective:
+        print("error: --home is only used with --effective", file=sys.stderr)
+        return 2
+    if args.effective and args.harness_type not in ("auto", "claude-code"):
+        print("error: --effective grades Claude Code settings only", file=sys.stderr)
+        return 2
     cards: list[Scorecard] = []
     errors: list[FleetError] = []
     for raw_path in args.paths:
-        path = Path(raw_path).expanduser()
+        path = Path(raw_path)
         try:
-            config, checks = select_adapter(path, args.harness_type)
-            cards.append(score_harness(config, checks, _resolve_policy(path, None)))
-        except (OSError, ValueError) as exc:
+            path = path.expanduser()
+            if args.effective:
+                home = Path(args.home).expanduser() if args.home is not None else None
+                policy = _resolve_policy(home or Path.home() / ".claude", None)
+                cards.append(grade_effective(path, home, policy))
+            else:
+                config, checks = select_adapter(path, args.harness_type)
+                cards.append(score_harness(config, checks, _resolve_policy(path, None)))
+        except (OSError, ValueError, RuntimeError) as exc:
             errors.append(FleetError(path=str(path), message=str(exc)))
 
-    report = FleetReport(cards=cards, errors=errors)
+    if args.effective:
+        cards = rank_worst_first(cards)
+    report = FleetReport(cards=cards, errors=errors, effective=bool(args.effective))
     output = render_fleet_json(report) if args.format == "json" else render_fleet_console(report)
     print(output)
 

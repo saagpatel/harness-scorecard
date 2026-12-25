@@ -212,7 +212,8 @@ If any requested path cannot be graded, `fleet` still prints the partial report 
 ### Grade your home setup after a project's overrides
 
 ```bash
-harness-scorecard scan ~/Projects/my-app --effective [--home ~/.claude]
+harness-scorecard scan ~/Projects/my-app --effective
+harness-scorecard scan ~/Projects/my-app --effective --home ~/.claude
 ```
 
 The claim is exactly: *your home setup's grade after this project's overrides*. The home folder is
@@ -225,6 +226,10 @@ report names every file and key it applied or removed, the change that weakens t
 and what was not read (organization and command-line settings, plugins, environment variables,
 trust state). Known limits of the ordinary scan apply too. The project must be a repository root
 or outside any repository. Not supported on Windows yet.
+
+`harness-scorecard fleet ~/Projects/*/ --effective` does this for many projects at once, worst
+first, with the main weakening file and key per project. A folder the loader refuses is listed
+with its reason, not graded.
 
 ### Audit your own stated guarantees
 

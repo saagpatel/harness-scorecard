@@ -10,6 +10,8 @@ All notable changes to Harness Scorecard are documented here. The format follows
 - `scan PROJECT --effective` (with `--home DIR`) grades your home setup after a project's
   overrides (hooks off, deny rules, a differing env, `worktree` or skill-catalog value) and names
   each applied change, the most weakening one, what was not counted and what was not read.
+- `fleet --effective` grades several projects the same way, worst first, with the main weakening
+  file and key for each. A folder the loader refuses is listed with its reason and is not graded.
 
 ## [1.14.0] - 2026-12-24
 
