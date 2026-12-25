@@ -364,6 +364,9 @@ def load_effective(
     """
     project = Path(project).expanduser().resolve()
     home = (Path(home).expanduser() if home is not None else Path.home() / ".claude").resolve()
+    if not project.is_dir():
+        msg = f"Project folder not found: {project}"
+        raise FileNotFoundError(msg)
     layers, read, extra_not_read = _collect_layers(project, home, drop)
     if not layers:
         msg = f"No Claude Code settings files found for {project} or {home}"

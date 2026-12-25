@@ -31,6 +31,7 @@ from harness_scorecard.explain import (
 from harness_scorecard.fleet import (
     FleetError,
     FleetReport,
+    rank_worst_first,
     render_fleet_console,
     render_fleet_json,
 )
@@ -195,6 +196,19 @@ def _build_parser() -> argparse.ArgumentParser:
         choices=["console", "json"],
         default="console",
         help="Output format for stdout (default: console).",
+    )
+    fleet.add_argument(
+        "--effective",
+        action="store_true",
+        help="Treat each path as a project folder and grade its combined settings (home, shared "
+        "project, project local). Ranks worst first and names the file and key that weaken "
+        "each project most.",
+    )
+    fleet.add_argument(
+        "--home",
+        metavar="DIR",
+        help="With --effective: the Claude home folder holding the user settings "
+        "(default: ~/.claude).",
     )
     fleet.add_argument(
         "--min-grade",
@@ -417,17 +431,29 @@ def _run_diff(args: argparse.Namespace) -> int:
 
 
 def _run_fleet(args: argparse.Namespace) -> int:
+    if args.home and not args.effective:
+        print("error: --home is only used with --effective", file=sys.stderr)
+        return 2
+    if args.effective and args.harness_type not in ("auto", "claude-code"):
+        print("error: --effective grades Claude Code settings only", file=sys.stderr)
+        return 2
     cards: list[Scorecard] = []
     errors: list[FleetError] = []
+    home = Path(args.home).expanduser() if args.home else Path.home() / ".claude"
     for raw_path in args.paths:
         path = Path(raw_path).expanduser()
         try:
-            config, checks = select_adapter(path, args.harness_type)
-            cards.append(score_harness(config, checks, _resolve_policy(path, None)))
+            if args.effective:
+                cards.append(grade_effective(path, home, _resolve_policy(home, None)))
+            else:
+                config, checks = select_adapter(path, args.harness_type)
+                cards.append(score_harness(config, checks, _resolve_policy(path, None)))
         except (OSError, ValueError) as exc:
             errors.append(FleetError(path=str(path), message=str(exc)))
 
-    report = FleetReport(cards=cards, errors=errors)
+    if args.effective:
+        cards = rank_worst_first(cards)
+    report = FleetReport(cards=cards, errors=errors, effective=bool(args.effective))
     output = render_fleet_json(report) if args.format == "json" else render_fleet_console(report)
     print(output)
 
