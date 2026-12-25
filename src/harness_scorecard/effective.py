@@ -251,7 +251,7 @@ def _lines(value: list[str] | str) -> list[str]:
 def _full_handlers(section: dict[str, Any]) -> list[tuple[str, str, str, bool]]:
     """Command handlers a session runs: (event, matcher, command, async).
 
-    Counted: ``type`` command (or absent) with a non-empty command, no ``if`` and no ``args``.
+    Counted: ``type`` command (the docs require it), a non-empty command, no ``if``, no ``args``.
     """
     return [
         (
@@ -264,7 +264,7 @@ def _full_handlers(section: dict[str, Any]) -> list[tuple[str, str, str, bool]]:
         for group in groups
         for h in group.get("hooks", [])
         if str(h.get("command", "")).strip()
-        and h.get("type", "command") == "command"
+        and h.get("type") == "command"
         and not {"if", "args"} & h.keys()
     ]
 
@@ -328,9 +328,12 @@ def _wait(h: EffectiveHarness, origin: Origin, value: Any, top: dict[Key, Any]) 
     else:
         waits = [n for n in value if n != PENALTY_ENV]
     h.only_if_trusted.extend((origin, text) for text in waits)
-    if origin.key == ENV and PENALTY_ENV in value:
-        merged = {**top.get(ENV, ({},))[0], PENALTY_ENV: value[PENALTY_ENV]}
-        top[ENV] = (merged, origin)
+    if origin.key == ENV and ENV in top:
+        # A project value may replace the user's (an untrusted `-p` run uses it): no credit.
+        kept = {k: v for k, v in top[ENV][0].items() if value.get(k, v) == v}
+        top[ENV] = ({**kept, **{k: v for k, v in value.items() if k == PENALTY_ENV}}, origin)
+    elif origin.key == ENV and PENALTY_ENV in value:
+        top[ENV] = ({PENALTY_ENV: value[PENALTY_ENV]}, origin)
 
 
 def _fold(h: EffectiveHarness, layers: dict[str, dict[str, Any]]) -> tuple[Any, Any, Any, Any]:

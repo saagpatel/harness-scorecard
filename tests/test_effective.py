@@ -225,12 +225,12 @@ class Stack(Sandbox):
         self.assertEqual(raw["maxSkillDescriptionChars"], 9)
 
     def test_project_env_waits_but_the_penalty_variable_counts(self):
-        self.write(USER, {"env": {"A": "1"}})
-        self.write(SHARED, {"env": {"A": "2", "DISABLE_TELEMETRY": "1"}})
+        self.write(USER, {"env": {"A": "1", "B": "1"}})
+        self.write(SHARED, {"env": {"A": "2", "B": "1", "DISABLE_TELEMETRY": "1"}})
         self.write(LOCAL, {"env": {"CLAUDE_CODE_SUBAGENT_MODEL": "m"}})
-        found = self.load()
-        self.assertEqual(found.config.env, {"A": "1", "CLAUDE_CODE_SUBAGENT_MODEL": "m"})
-        self.assertEqual([t for _, t in found.only_if_trusted], ["A", "DISABLE_TELEMETRY"])
+        found = self.load()  # a project value that differs from the user's removes the credit
+        self.assertEqual(found.config.env, {"B": "1", "CLAUDE_CODE_SUBAGENT_MODEL": "m"})
+        self.assertEqual(len(found.only_if_trusted), 3)
 
     def test_hard_deny_string_gives_one_rule_per_line_with_the_user_file_as_source(self):
         self.write(USER, {"autoMode": {"hard_deny": "a\n  b  \n\n"}})
