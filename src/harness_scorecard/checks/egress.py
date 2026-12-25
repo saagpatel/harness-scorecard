@@ -33,9 +33,12 @@ def _check_mcp_resource_enumeration(config: HarnessConfig) -> CheckOutcome:
     return failed("MCP resource enumeration tools are not denied; bulk resource dump is possible.")
 
 
+_MAX_DIGITS = 12  # a longer number is not a sane token cap, and int() can overflow
+
+
 def _check_mcp_output_cap(config: HarnessConfig) -> CheckOutcome:
     raw = config.env.get("MAX_MCP_OUTPUT_TOKENS", "").strip()
-    if raw.isdigit() and int(raw) > 0:
+    if raw.isascii() and raw.isdigit() and len(raw) <= _MAX_DIGITS and int(raw) > 0:
         return passed("MCP output is capped via MAX_MCP_OUTPUT_TOKENS.")
     return failed("MCP output is uncapped; an oversized payload can flood context or exfiltrate.")
 

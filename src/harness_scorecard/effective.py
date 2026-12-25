@@ -5,27 +5,19 @@
 those files into the same :class:`HarnessConfig` the checks already use, and keeps a map from
 each rule, hook and mode back to the file and key it came from.
 
-Rules, read 2026-12-24 against Claude Code 2.1.357 (link and paraphrase, not a copy):
+Only the settings the scorecard's checks read are admitted (``_TABLE``). Anything else, a value
+of the wrong shape, or an explicit ``null`` is ignored for credit and listed in
+:attr:`EffectiveHarness.ignored`. The raw settings and the typed config are both built from
+one settled result, so they cannot disagree.
 
-* Order, highest first: managed, command line, project local, shared project, user.
-  https://code.claude.com/docs/en/settings.md#settings-precedence
-* List keys (``permissions.deny``, ``permissions.allow``, hooks) combine across files.
-  https://code.claude.com/docs/en/settings.md#lists-merge-instead-of-overriding
-* ``defaultMode`` ``auto`` and ``bypassPermissions`` do not take effect from project files.
-  https://code.claude.com/docs/en/settings.md#a-value-you-set-is-ignored
-* ``allow`` rules in the shared project file wait until the folder is trusted.
-  https://code.claude.com/docs/en/permissions.md#project-allow-rules-and-workspace-trust
-* The local file lives at the git repository root, or the main checkout's root in a worktree. In
-  the home folder or outside a repository it stays in the session folder. A leftover local file
-  in the session folder is still read by Claude Code, so it is counted here only where it
-  weakens the setup (allow rules, hooks off) and never earns credit.
-  https://code.claude.com/docs/en/settings.md#where-claude-code-keeps-the-local-file-in-a-git-repository
-* Shared ``allow`` rules, ``additionalDirectories`` and ``env`` wait for trust; ``autoMode`` is read
-  only from user (or managed) settings.
-  https://code.claude.com/docs/en/settings.md#a-committed-key-doesnt-reach-teammates
-* ``disableAllHooks``: the local file decides when it sets it. Between shared and user the hooks
-  page and a live check disagree, so a ``true`` in either counts as off, with a note.
-  https://code.claude.com/docs/en/hooks.md#disable-or-remove-hooks
+Rules, read 2026-12-24 against Claude Code 2.1.357, all under https://code.claude.com/docs/en/:
+settings.md (precedence: managed, command line, local, shared, user; lists combine; auto and
+bypassPermissions are ignored from project files; shared allow and env wait for trust;
+autoMode is user-only; the local file is the repository root's, or the main checkout's in a
+worktree, and stays in the session folder in the home folder or outside a repository; a
+leftover local file in the session folder is still read, so it counts only where it weakens)
+and hooks.md (``disableAllHooks``: the local file decides when it sets it; between shared and
+user the page and a live check disagree, so a ``true`` in either counts as off, with a note).
 
 Read-only. Organization settings, command-line settings, plugins and environment are not read;
 they are named in :attr:`EffectiveHarness.not_read`.
@@ -33,7 +25,9 @@ they are named in :attr:`EffectiveHarness.not_read`.
 
 from __future__ import annotations
 
+import json
 import os
+import stat
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -43,35 +37,20 @@ from harness_scorecard.discovery import (
     HarnessConfig,
     _inventory_dir,
     _inventory_subdirs,
-    _normalize_hard_deny,
 )
-from harness_scorecard.parsing import HookEntry, read_json
+from harness_scorecard.parsing import HarnessInputError, HookEntry
 from harness_scorecard.parsing import as_dict as _as_dict
 from harness_scorecard.parsing import flatten_hooks as _flatten_hooks
 
 if TYPE_CHECKING:
-    from collections.abc import Collection
+    from collections.abc import Callable, Collection
 
 CLAUDE_CODE_VERSION = "2.1.357"
 USER, SHARED, LOCAL = "user", "shared", "local"
 SCOPE_LABEL = {USER: "user settings", SHARED: "shared project settings", LOCAL: "project local"}
 IGNORED_FROM_PROJECT = ("bypassPermissions", "auto")
-
-# Security keys where a restrictive value wins from any file (settings.md, "Exceptions").
-_TRUE_WINS_TOP = frozenset(
-    {"disableClaudeAiConnectors", "disableRemoteControl", "isolatePeerMachines"}
-)
-_TRUE_WINS_PERMISSIONS = frozenset(
-    {"blockReadsOutsideWorkingDirectories", "blockWritesOutsideWorkingDirectories"}
-)
-# Keys this module combines itself. Any other key that two files set differently follows the
-# normal order and gets a note.
-_HANDLED = frozenset({"permissions", "hooks", "env", "autoMode", "disableAllHooks", "hooksEnabled"})
-# Values Claude Code accepts for permissions.defaultMode (permission-modes.md). "manual" is an
-# accepted alias for "default".
+# permission-modes.md; "manual" is an accepted alias for "default".
 _MODES = frozenset({"default", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions"})
-# List-valued permission keys with a known name; any other list under permissions merges the same.
-_LIST_KEYS = ("deny", "allow", "ask", "additionalDirectories")
 
 NOT_READ = (
     "organization (managed) settings",
@@ -79,7 +58,65 @@ NOT_READ = (
     "plugins and their hooks",
     "environment variables",
     "whether the project folder is trusted",
+    "keys outside the table (they are listed as ignored; their schema is not checked, so a "
+    "file Claude Code rejects for an unseen key still counts)",
+    "a .git folder that is not a real repository (it is taken as the repository root)",
+    "whether the local settings file is tracked by git (a tracked file's allow rules wait "
+    "for trust; they are counted as active here)",
 )
+
+
+def _list(value: object) -> bool:
+    return isinstance(value, list)
+
+
+def _mode(value: object) -> bool:
+    return isinstance(value, str) and value in (*_MODES, "manual")
+
+
+def _worktree(value: object) -> bool:
+    return isinstance(value, bool | dict)
+
+
+def _chars(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
+def _fraction(value: object) -> bool:
+    numeric = isinstance(value, int | float) and not isinstance(value, bool)
+    return numeric and 0 < value <= 1  # type: ignore[operator]  # NaN and infinity fail this
+
+
+def _dict(value: object) -> bool:
+    return isinstance(value, dict)
+
+
+# Every key the checks read: where, what shape, how layers combine, which scopes may set it.
+# ``rules`` lists union, ``env`` merges per name, the rest take the highest layer that sets it.
+_ALL = (USER, SHARED, LOCAL)
+_TABLE: dict[str, tuple[Callable[[object], bool], str, tuple[str, ...]]] = {
+    "permissions.deny": (_list, "rules", _ALL),
+    "permissions.allow": (_list, "rules", _ALL),  # shared allow waits for trust
+    "permissions.defaultMode": (_mode, "mode", _ALL),
+    "autoMode.hard_deny": (_list, "rules", (USER,)),
+    "env": (_dict, "env", _ALL),  # shared env waits for trust
+    "hooks": (_dict, "hooks", _ALL),
+    "worktree": (_worktree, "worktree", _ALL),
+    "skillListingBudgetFraction": (_fraction, "scalar", _ALL),
+    "maxSkillDescriptionChars": (_chars, "scalar", _ALL),
+}
+# Claude Code rejects a whole file when one of these has the wrong type (or a parent object or
+# a switch does). Such a file counts only where it weakens the setup. Any other key with the
+# wrong type simply earns nothing.
+_STRUCTURAL = frozenset(
+    {"permissions.deny", "permissions.allow", "autoMode.hard_deny", "env", "hooks"}
+)
+_SWITCHES = ("disableAllHooks", "hooksEnabled")
+# A shared env value is held back for trust, except one that can only cost the grade.
+_PENALTY_ENV = frozenset({"CLAUDE_CODE_SUBAGENT_MODEL"})
+# What a file that only counts where it weakens (leftover, or with a wrong-typed key) may set.
+_WEAKENING = ("permissions.allow", "permissions.defaultMode", "env", "worktree")
+_PARENTS = ("permissions", "autoMode")
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,7 +130,7 @@ class Origin:
 
 @dataclass(frozen=True, slots=True)
 class Ignored:
-    """A value Claude Code does not apply from this file, and why."""
+    """A value that earns no credit from this file, and why."""
 
     scope: str
     file: str
@@ -103,7 +140,7 @@ class Ignored:
 
 @dataclass(frozen=True, slots=True)
 class TrustedOnly:
-    """An allow rule from the shared project file. Claude Code uses it only after trust."""
+    """A value from the shared project file. Claude Code uses it only after trust."""
 
     rule: str
     file: str
@@ -164,13 +201,13 @@ def _main_checkout(git_file: Path) -> Path | None:
             admin = (git_file.parent / admin).resolve()
         common = admin / (admin / "commondir").read_text(encoding="utf-8").strip()
         common = common.resolve()
-    except OSError:
+    except (OSError, ValueError):
         return None
     return common.parent if common.name == ".git" else None
 
 
 def _display(path: Path, project: Path, home: Path, default_home: Path) -> str:
-    if path.parent == home:
+    if path.parent.resolve() == home:
         return f"~/.claude/{path.name}" if home == default_home else f"<home>/{path.name}"
     try:
         return path.relative_to(project).as_posix()
@@ -201,34 +238,67 @@ def _drop(data: dict[str, Any], keys: Collection[str]) -> dict[str, Any]:
     return pruned
 
 
-def _selected_candidates(project: Path, home: Path) -> list[tuple[str, Path, bool]]:
-    """The settings files a session started in ``project`` reads: (scope, path, weaken_only)."""
+def _read(path: Path) -> dict[str, Any]:
+    """Read one settings file. Invalid JSON (NaN and Infinity included) is an input error."""
+
+    def refuse(token: str) -> None:
+        raise ValueError(token)
+
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"), parse_constant=refuse)
+    except (ValueError, OSError, RecursionError) as exc:
+        message = f"Cannot read {path}: invalid or unreadable JSON."
+        raise HarnessInputError(message) from exc
+    if not isinstance(value, dict):
+        message = f"Cannot read {path}: JSON root must be an object."
+        raise HarnessInputError(message)
+    return value
+
+
+def _is_file(path: Path) -> bool:
+    """True for a file. Missing is False; an unreadable folder on the way is an error."""
+    try:
+        return stat.S_ISREG(path.stat().st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError as exc:
+        message = f"Cannot read {path}: {exc.strerror}."
+        raise HarnessInputError(message) from exc
+
+
+def _same_dir(a: Path, b: Path) -> bool:
+    try:
+        return a.samefile(b)
+    except OSError:
+        return False
+
+
+def _candidates(project: Path, home: Path) -> list[tuple[str, Path, bool]]:
+    """The sources a session started in ``project`` reads: (scope, path, weaken_only).
+
+    Sources are logical: two roles that point at one file stay two sources. The one exception
+    is a session in the home folder, where the user and shared roles are the same file.
+    """
     root = find_repo_root(project)
     local_dir = project
-    if root is not None and root != project and root != Path.home().resolve():
+    if root is not None and root != project and not _same_dir(root, Path.home()):
         local_dir = root  # the one local folder Claude Code uses
-    wanted: list[tuple[str, Path, bool]] = [
-        (USER, home / "settings.json", False),
-        (SHARED, project / ".claude" / "settings.json", False),
-    ]
+    user_file, shared_file = home / "settings.json", project / ".claude" / "settings.json"
+    found = [(USER, user_file, False)]
+    if not _same_dir(project / ".claude", home):  # a session in the home folder
+        found.append((SHARED, shared_file, False))
     if local_dir != project:
-        wanted.append((LOCAL, project / ".claude" / "settings.local.json", True))
-    wanted.append((LOCAL, local_dir / ".claude" / "settings.local.json", False))
-    chosen: list[tuple[str, Path, bool]] = []
-    seen: set[Path] = set()
-    for scope, path, weaken_only in wanted:
-        if path.is_file() and path.resolve() not in seen:  # one file is one source
-            seen.add(path.resolve())
-            chosen.append((scope, path, weaken_only))
-    return chosen
+        found.append((LOCAL, project / ".claude" / "settings.local.json", True))
+    found.append((LOCAL, local_dir / ".claude" / "settings.local.json", False))
+    return [(scope, path, weak) for scope, path, weak in found if _is_file(path)]
 
 
 def _collect_layers(
     project: Path, home: Path, drop: Collection[tuple[str, str]]
 ) -> tuple[list[_Layer], list[Origin], list[str], bool]:
     """Return layers kept, sources read, extra not-read notes, and whether any file exists."""
-    default_home = Path.home() / ".claude"
-    chosen = _selected_candidates(project, home)
+    default_home = (Path.home() / ".claude").resolve()
+    chosen = _candidates(project, home)
     layers: list[_Layer] = []
     read: list[Origin] = []
     for scope, path, weaken_only in chosen:
@@ -236,72 +306,79 @@ def _collect_layers(
         whole = {key for file, key in drop if file == shown}
         if "" in whole:
             continue
-        data = _drop(read_json(path), whole)
-        layers.append(_Layer(scope, shown, data, weaken_only))
+        layers.append(_Layer(scope, shown, _drop(_read(path), whole), weaken_only))
         read.append(Origin(scope, shown, ""))
     extra: list[str] = []
     home_local = home / "settings.local.json"
-    if home_local.is_file() and home_local.resolve() not in {p.resolve() for _, p, _ in chosen}:
+    if _is_file(home_local) and home_local.resolve() not in {p.resolve() for _, p, _ in chosen}:
         extra.append("home settings.local.json (read only in sessions started in the home folder)")
     return layers, read, extra, bool(chosen)
 
 
-def _strings(value: object) -> list[str]:
-    """Non-empty string items of a list. Anything else is malformed and earns nothing."""
-    if not isinstance(value, list):
-        return []
-    return [item for item in value if isinstance(item, str) and item.strip()]
+def _dig(data: dict[str, Any], path: str) -> tuple[bool, object]:
+    """``(present, value)`` for a dotted key. A null value is present."""
+    head, _, tail = path.partition(".")
+    if head not in data:
+        return False, None
+    if not tail:
+        return True, data[head]
+    inner = data[head]
+    return (True, inner.get(tail)) if isinstance(inner, dict) and tail in inner else (False, None)
 
 
-def _clean_hooks(section: object) -> dict[str, Any]:
-    """Keep only hook entries a session could run: a command that is a non-empty string."""
-    cleaned: dict[str, Any] = {}
+def _command_hooks(section: object) -> tuple[list[HookEntry], int]:
+    """Hooks a session could run, and how many handlers were not counted.
+
+    Only a full command handler counts: ``type: command``, a non-empty command string, no
+    ``if`` condition, and boolean ``async`` / ``asyncRewake`` flags (either true is async).
+    """
+    clean: dict[str, Any] = {}
+    dropped = 0
     for event, groups in _as_dict(section).items():
-        if not isinstance(groups, list):
-            continue
         kept = []
-        for group in groups:
-            if not isinstance(group, dict) or not isinstance(group.get("matcher", ""), str):
+        for group in groups if isinstance(groups, list) else []:
+            hooks = group.get("hooks") if isinstance(group, dict) else None
+            if not isinstance(hooks, list) or not isinstance(group.get("matcher", ""), str):
+                dropped += 1
                 continue
-            hooks = group.get("hooks")
-            if not isinstance(hooks, list):
-                continue
-            good = [
-                h
-                for h in hooks
-                if isinstance(h, dict)
-                and isinstance(h.get("command"), str)
-                and h["command"].strip()
-            ]
-            if good:
-                kept.append({**group, "hooks": good})
-        if kept:
-            cleaned[event] = kept
-    return cleaned
+            good = [_normalized(h) for h in hooks if _is_command_handler(h)]
+            dropped += len(hooks) - len(good)
+            kept.append({**group, "hooks": good})
+        dropped += 0 if isinstance(groups, list) else 1
+        clean[event] = kept
+    return _flatten_hooks(clean), dropped
+
+
+def _is_command_handler(h: object) -> bool:
+    if not isinstance(h, dict):
+        return False
+    command = h.get("command")
+    return (
+        h.get("type") == "command"
+        and isinstance(command, str)
+        and bool(command.strip())
+        and "if" not in h
+        and all(isinstance(h.get(k, False), bool) for k in ("async", "asyncRewake"))
+    )
+
+
+def _normalized(h: dict[str, Any]) -> dict[str, Any]:
+    return {**h, "async": h.get("async") is True or h.get("asyncRewake") is True}
 
 
 class _Builder:
-    """Accumulates the combined settings, one layer at a time from lowest to highest."""
+    """Accumulates the settled settings, one layer at a time from lowest to highest."""
 
     def __init__(self) -> None:
         self.origins: dict[tuple[str, str], list[Origin]] = {}
         self.ignored: list[Ignored] = []
         self.only_if_trusted: list[TrustedOnly] = []
         self.notes: list[str] = []
-        self.deny: list[str] = []
-        self.allow: list[str] = []
-        self.hard_deny: list[str] = []
-        self.hooks: list[HookEntry] = []
-        self.hook_origins: list[list[Origin]] = []
-        self.hook_sections: dict[str, list[Any]] = {}
+        self.lists: dict[str, list[str]] = {"deny": [], "allow": [], "hard_deny": []}
         self.env: dict[str, str] = {}
-        self.default_mode = "default"
-        self.perm_scalars: dict[str, Any] = {}
-        self.perm_lists: dict[str, list[str]] = {}
-        self.auto_mode: dict[str, Any] = {}
-        self.raw: dict[str, Any] = {}
-        # disableAllHooks, last value per scope; and anything that can only turn hooks off.
-        self.hook_flags: dict[str, tuple[bool, Origin]] = {}
+        self.scalars: dict[str, Any] = {}
+        self.hooks: dict[tuple[str, str, str, bool], list[Origin]] = {}
+        self.hook_flags: dict[str, tuple[bool, Origin]] = {}  # disableAllHooks, per scope
         self.forced_off: list[Origin] = []
 
     def _add(self, kind: str, value: str, origin: Origin) -> None:
@@ -309,171 +386,142 @@ class _Builder:
         if origin not in bucket:
             bucket.append(origin)
 
+    def _skip(self, layer: _Layer, key: str, reason: str) -> None:
+        self.ignored.append(Ignored(layer.scope, layer.file, key, reason))
+
     def add_layer(self, layer: _Layer) -> None:
-        if layer.weaken_only:
-            self._weaken_only(layer)
-            return
-        self._permissions(layer)
-        self._auto_mode(layer)
-        self._env(layer)
-        self._hooks(layer)
-        self._other(layer)
-
-    def _weaken_only(self, layer: _Layer) -> None:
-        perms = _as_dict(layer.data.get("permissions"))
-        for rule in _strings(perms.get("allow")):
-            if rule not in self.allow:
-                self.allow.append(rule)
-            self._add("allow", rule, Origin(layer.scope, layer.file, "permissions.allow"))
-        self._hook_switches(layer, allow_enable=False)
-        self.notes.append(
-            f"{layer.file} is a leftover local file in the session folder. Claude Code still "
-            "reads it, but only its allow rules and hooks-off keys are counted here, "
-            "never anything that would raise the grade"
+        found = {path: _dig(layer.data, path) for path in _TABLE}
+        broken = [p for p, (here, v) in found.items() if here and not _TABLE[p][0](v)]
+        structural = (
+            any(p in _STRUCTURAL for p in broken)
+            or any(k in layer.data and not isinstance(layer.data[k], dict) for k in _PARENTS)
+            or any(k in layer.data and not isinstance(layer.data[k], bool) for k in _SWITCHES)
         )
-
-    def _permissions(self, layer: _Layer) -> None:
-        raw_perms = layer.data.get("permissions")
-        if raw_perms is not None and not isinstance(raw_perms, dict):
-            self.notes.append(f"permissions in {layer.file} is not an object and was ignored")
-        perms = _as_dict(raw_perms)
-        self._other_permissions(layer, perms)
-        for rule in _strings(perms.get("deny")):
-            if rule not in self.deny:
-                self.deny.append(rule)
-            self._add("deny", rule, Origin(layer.scope, layer.file, "permissions.deny"))
-        for rule in _strings(perms.get("allow")):
-            if layer.scope == SHARED:
-                self.only_if_trusted.append(TrustedOnly(rule, layer.file, "permissions.allow"))
-                continue
-            if rule not in self.allow:
-                self.allow.append(rule)
-            self._add("allow", rule, Origin(layer.scope, layer.file, "permissions.allow"))
-        self._default_mode(layer, perms.get("defaultMode"))
-
-    def _other_permissions(self, layer: _Layer, perms: dict[str, Any]) -> None:
-        """Every permissions key but deny, allow and defaultMode: lists merge, scalars override."""
-        for key, value in perms.items():
-            if key == "defaultMode" or value is None:
-                continue
-            if key in _LIST_KEYS and not isinstance(value, list):
-                self.notes.append(
-                    f"permissions.{key} in {layer.file} is not a list and was ignored"
-                )
-            elif key in ("deny", "allow"):
-                continue
-            elif isinstance(value, list):
-                self._list_key(layer, key, value)
-            elif not (key in _TRUE_WINS_PERMISSIONS and self.perm_scalars.get(key) is True):
-                self.perm_scalars[key] = value
-
-    def _list_key(self, layer: _Layer, key: str, value: list[Any]) -> None:
-        """List keys combine across files (settings.md). Shared directories wait for trust."""
-        items = _strings(value)
-        if key == "additionalDirectories" and layer.scope == SHARED:
-            self.only_if_trusted.extend(
-                TrustedOnly(item, layer.file, "permissions.additionalDirectories") for item in items
-            )
-            return
-        bucket = self.perm_lists.setdefault(key, [])
-        bucket.extend(item for item in items if item not in bucket)
-
-    def _default_mode(self, layer: _Layer, mode: object) -> None:
-        if mode is None:
-            return
-        key = "permissions.defaultMode"
-        if (
-            not isinstance(mode, str)
-            or (mode := "default" if mode == "manual" else mode) not in _MODES
-        ):
-            self.notes.append(f"{key} in {layer.file} is not a mode Claude Code accepts; ignored")
-            return
-        if layer.scope != USER and mode in IGNORED_FROM_PROJECT:
-            reason = f"{mode} does not take effect from project files"
-            self.ignored.append(Ignored(layer.scope, layer.file, key, reason))
-            return
-        self.default_mode = mode
-        self.origins[("default_mode", "")] = [Origin(layer.scope, layer.file, key)]
-
-    def _auto_mode(self, layer: _Layer) -> None:
-        block = _as_dict(layer.data.get("autoMode"))
-        if not block:
-            return
-        if layer.scope != USER:
-            reason = "autoMode is read only from user or managed settings"
-            self.ignored.append(Ignored(layer.scope, layer.file, "autoMode", reason))
-            return
-        self.auto_mode.update({k: v for k, v in block.items() if k != "hard_deny"})
-        hard = block.get("hard_deny")
-        for rule in _strings(hard) if isinstance(hard, list) else _normalize_hard_deny(hard):
-            if rule not in self.hard_deny:
-                self.hard_deny.append(rule)
-            self._add("hard_deny", rule, Origin(layer.scope, layer.file, "autoMode.hard_deny"))
-
-    def _env(self, layer: _Layer) -> None:
-        for name, value in _as_dict(layer.data.get("env")).items():
-            if not isinstance(value, str):
-                self.notes.append(f"env.{name} in {layer.file} is not a string and was ignored")
-            elif layer.scope == SHARED:
-                self.only_if_trusted.append(TrustedOnly(name, layer.file, "env"))
-            else:
-                self.env[name] = value
-
-    def _hooks(self, layer: _Layer) -> None:
-        cleaned = _clean_hooks(layer.data.get("hooks"))
-        for event, groups in cleaned.items():
-            self.hook_sections[event] = [*self.hook_sections.get(event, []), *groups]
-        for entry in _flatten_hooks(cleaned):
-            origin = Origin(layer.scope, layer.file, f"hooks.{entry.event}")
-            if entry in self.hooks:
-                known = self.hook_origins[self.hooks.index(entry)]
-                if origin not in known:
-                    known.append(origin)
-            else:
-                self.hooks.append(entry)
-                self.hook_origins.append([origin])
-        self._hook_switches(layer, allow_enable=True)
-
-    def _hook_switches(self, layer: _Layer, *, allow_enable: bool) -> None:
-        origin = Origin(layer.scope, layer.file, "disableAllHooks")
-        flag = layer.data.get("disableAllHooks")
-        if isinstance(flag, bool):
-            if allow_enable:
-                self.hook_flags[layer.scope] = (flag, origin)
-            elif flag:
-                self.forced_off.append(origin)
-        elif flag is not None:
+        weak = layer.weaken_only or structural
+        self._switches(layer, weak=weak)
+        self._unknown_keys(layer)
+        for path in broken:
+            self._skip(layer, path, "null or wrong type; earns nothing")
+        if weak:
+            why = "a key in it has the wrong type" if structural else "a leftover local file"
             self.notes.append(
-                f"disableAllHooks in {layer.file} is not true or false; counted as off"
+                f"{layer.file} counts only where it weakens the setup (allow rules, env, "
+                f"hooks off), never for credit: {why}"
             )
-            self.forced_off.append(origin)
-        enabled = layer.data.get("hooksEnabled")
-        if enabled is False:
-            self.forced_off.append(Origin(layer.scope, layer.file, "hooksEnabled"))
-        elif enabled is not None and not isinstance(enabled, bool):
-            self.notes.append(f"hooksEnabled in {layer.file} is not true or false; counted as off")
-            self.forced_off.append(Origin(layer.scope, layer.file, "hooksEnabled"))
+        for path, (_, kind, scopes) in _TABLE.items():
+            present, value = found[path]
+            if not present or path in broken:
+                continue
+            if weak and path not in _WEAKENING:
+                self._skip(layer, path, "file counts only where it weakens the setup")
+            elif layer.scope in scopes:
+                self._apply(layer, path, kind, value, held=weak)
+            else:
+                self._skip(layer, path, f"read only from {', '.join(scopes)} settings")
 
-    def _other(self, layer: _Layer) -> None:
+    def _unknown_keys(self, layer: _Layer) -> None:
+        top = {k for k in _TABLE if "." not in k} | set(_SWITCHES)
         for key, value in layer.data.items():
-            if key in _HANDLED or value is None:
-                continue
-            previous = self.raw.get(key)
-            if key in _TRUE_WINS_TOP and previous is True:
-                continue
-            if key in self.raw and previous != value:
-                self.notes.append(
-                    f"{key} is set in more than one file with different values; "
-                    f"the higher level ({SCOPE_LABEL[layer.scope]}) wins by the normal order"
-                )
-            self.raw[key] = value
+            if key in ("permissions", "autoMode") and isinstance(value, dict):
+                inner = (f"{key}.{name}" for name in value)
+                for path in (p for p in inner if p not in _TABLE):
+                    self._skip(layer, path, "not read by any scorecard check")
+            elif key not in top:
+                self._skip(layer, key, "null, wrong type, or not read by any scorecard check")
 
-    def settle_hooks(self) -> None:
-        """Apply ``disableAllHooks``.
+    def _apply(self, layer: _Layer, path: str, kind: str, value: Any, *, held: bool) -> None:
+        origin = Origin(layer.scope, layer.file, path)
+        if kind == "rules":
+            self._rules(layer, path, value, held=held)
+        elif kind == "mode":
+            mode = "default" if value == "manual" else value
+            if held and mode != "bypassPermissions":
+                return  # a held file may only make the mode looser
+            if layer.scope != USER and mode in IGNORED_FROM_PROJECT:
+                self._skip(layer, path, f"{mode} does not take effect from project files")
+            else:
+                self.scalars["defaultMode"] = mode
+                self.origins[("default_mode", "")] = [origin]
+        elif kind == "worktree":
+            enabled = value.get("enabled") if isinstance(value, dict) else value
+            if not isinstance(enabled, bool):
+                self._skip(layer, path, "no explicit true or false; earns nothing")
+            elif not enabled or not held:
+                self.scalars[path] = enabled  # a held file may only switch it off
+        elif kind == "env":
+            self._env(layer, value, held=held)
+        elif kind == "hooks":
+            self._hooks(layer, value)
+        else:
+            self.scalars[path] = value
 
-        The local file decides when it sets the key (docs and live check agree). Between shared
-        and user the hooks page says shared wins, but a live check saw a user ``true`` beat a
-        shared ``false``; there a ``true`` in either counts as off, with a note.
+    def _env(self, layer: _Layer, value: dict[str, Any], *, held: bool) -> None:
+        """Env waits for trust in the shared file. Held values never add credit: a held name
+        also set lower down is removed (it may have been weakened), a penalty name is kept."""
+        for name, text in value.items():
+            if name in _PENALTY_ENV:
+                self.env[name] = text if isinstance(text, str) else ""
+            elif not isinstance(text, str):
+                self.env.pop(name, None)  # unclear what Claude Code would use: no credit
+                self._skip(layer, f"env.{name}", "null or wrong type; earns nothing")
+            elif held or layer.scope == SHARED:
+                if layer.scope == SHARED and not held:
+                    self.only_if_trusted.append(TrustedOnly(name, layer.file, "env"))
+                if self.env.get(name, text) != text:
+                    del self.env[name]  # a different untrusted value may have weakened it
+            else:
+                self.env[name] = text
+
+    def _hooks(self, layer: _Layer, value: object) -> None:
+        entries, dropped = _command_hooks(value)
+        if dropped:
+            self._skip(
+                layer,
+                "hooks",
+                f"{dropped} handler(s) not counted: need type command, a command string, "
+                "no if, and boolean async flags",
+            )
+        for hook in entries:
+            known = self.hooks.setdefault(
+                (hook.event, hook.matcher, hook.command, hook.async_hook), []
+            )
+            origin = Origin(layer.scope, layer.file, f"hooks.{hook.event}")
+            if origin not in known:
+                known.append(origin)
+
+    def _rules(self, layer: _Layer, path: str, value: list[Any], *, held: bool) -> None:
+        name = path.rpartition(".")[2]
+        for rule in value:
+            if not isinstance(rule, str) or not rule.strip():
+                self._skip(layer, path, "an entry that is not a non-empty string earns nothing")
+                continue
+            if name == "allow" and layer.scope == SHARED and not held:
+                self.only_if_trusted.append(TrustedOnly(rule, layer.file, path))
+                continue
+            if rule not in self.lists[name]:
+                self.lists[name].append(rule)
+            self._add(name, rule, Origin(layer.scope, layer.file, path))
+
+    def _switches(self, layer: _Layer, *, weak: bool) -> None:
+        """A switch that is present and not a valid "on" turns hooks off, null included."""
+        for key in _SWITCHES:
+            if key not in layer.data:
+                continue
+            value, origin = layer.data[key], Origin(layer.scope, layer.file, key)
+            valid_on = value is (key == "hooksEnabled")
+            if key == "disableAllHooks" and isinstance(value, bool) and not weak:
+                self.hook_flags[layer.scope] = (value, origin)
+            elif not valid_on:
+                if not isinstance(value, bool):
+                    self.notes.append(f"{key} in {layer.file} is not true or false; counted as off")
+                self.forced_off.append(origin)
+
+    def settle_hooks(self) -> Origin | None:
+        """Where hooks are switched off, or ``None`` when they are on.
+
+        The local file decides when it sets ``disableAllHooks`` (docs and live check agree).
+        Between shared and user the hooks page says shared wins, but a live check saw a user
+        ``true`` beat a shared ``false``; there a ``true`` in either counts as off, with a note.
         """
         off: Origin | None = None
         local = self.hook_flags.get(LOCAL)
@@ -491,28 +539,58 @@ class _Builder:
                     "The hooks page says the higher level wins, but a live check on Claude Code "
                     f"{CLAUDE_CODE_VERSION} disagreed, so hooks are counted as off"
                 )
-        if off is None and self.forced_off:
-            off = self.forced_off[-1]
-        if off is None:
-            return
-        self.origins[("hooks_disabled", "")] = [off]
-        self.hooks, self.hook_origins = [], []
+        off = off or (self.forced_off[-1] if self.forced_off else None)
+        if off is not None:
+            flags_on = [o for t, o in self.hook_flags.values() if t]
+            self.origins[("hooks_disabled", "")] = [
+                off,
+                *(o for o in dict.fromkeys([*flags_on, *self.forced_off]) if o != off),
+            ]
+            self.hooks = {}
+        return off
 
-    def raw_settings(self) -> dict[str, Any]:
-        raw = dict(self.raw)
-        perms = {**self.perm_scalars, **self.perm_lists}
-        perms["deny"], perms["allow"] = list(self.deny), list(self.allow)
-        if ("default_mode", "") in self.origins:
-            perms["defaultMode"] = self.default_mode
-        raw["permissions"] = perms
-        if self.hard_deny or self.auto_mode:
-            hard = {"hard_deny": list(self.hard_deny)} if self.hard_deny else {}
-            raw["autoMode"] = {**self.auto_mode, **hard}
+    def settled(self, *, hooks_off: bool) -> dict[str, Any]:
+        """The one settled result. Both ``raw_settings`` and the typed config come from it."""
+        raw: dict[str, Any] = {
+            "permissions": {"deny": list(self.lists["deny"]), "allow": list(self.lists["allow"])}
+        }
+        if "defaultMode" in self.scalars:
+            raw["permissions"]["defaultMode"] = self.scalars["defaultMode"]
+        if self.lists["hard_deny"]:
+            raw["autoMode"] = {"hard_deny": list(self.lists["hard_deny"])}
         if self.env:
             raw["env"] = dict(self.env)
-        if self.hook_sections:
-            raw["hooks"] = self.hook_sections
+        raw.update({k: v for k, v in self.scalars.items() if k != "defaultMode"})
+        if hooks_off:
+            raw["disableAllHooks"] = True
+        elif self.hooks:
+            sections: dict[str, list[Any]] = {}
+            for event, matcher, command, is_async in self.hooks:
+                hook: dict[str, Any] = {"type": "command", "command": command}
+                if is_async:
+                    hook["async"] = True
+                sections.setdefault(event, []).append({"matcher": matcher, "hooks": [hook]})
+            raw["hooks"] = sections
         return raw
+
+
+def _typed(raw: dict[str, Any], home: Path) -> HarnessConfig:
+    perms = _as_dict(raw.get("permissions"))
+    return HarnessConfig(
+        root=home,
+        harness_type=HARNESS_TYPE_CLAUDE_CODE,
+        default_mode=str(perms.get("defaultMode", "default")),
+        deny=list(perms.get("deny", [])),
+        allow=list(perms.get("allow", [])),
+        env=dict(raw.get("env", {})),
+        hard_deny=list(_as_dict(raw.get("autoMode")).get("hard_deny", [])),
+        hooks=[] if raw.get("disableAllHooks") is True else _flatten_hooks(raw.get("hooks", {})),
+        rule_files=_inventory_dir(home / "rules", ".md"),
+        agent_files=_inventory_dir(home / "agents", ".md"),
+        skill_dirs=_inventory_subdirs(home / "skills"),
+        has_claude_md=(home / "CLAUDE.md").is_file(),
+        raw_settings=raw,
+    )
 
 
 def load_effective(
@@ -543,29 +621,16 @@ def load_effective(
     built = _Builder()
     for layer in layers:
         built.add_layer(layer)
-    built.settle_hooks()
-
-    config = HarnessConfig(
-        root=home,
-        harness_type=HARNESS_TYPE_CLAUDE_CODE,
-        default_mode=built.default_mode,
-        deny=built.deny,
-        allow=built.allow,
-        env=built.env,
-        hard_deny=built.hard_deny,
-        hooks=built.hooks,
-        rule_files=_inventory_dir(home / "rules", ".md"),
-        agent_files=_inventory_dir(home / "agents", ".md"),
-        skill_dirs=_inventory_subdirs(home / "skills"),
-        has_claude_md=(home / "CLAUDE.md").is_file(),
-        raw_settings=built.raw_settings(),
-    )
+    hooks_off = built.settle_hooks() is not None
+    config = _typed(built.settled(hooks_off=hooks_off), home)
     return EffectiveHarness(
         config=config,
         project=project,
         home=home,
         origins=built.origins,
-        hook_origins=built.hook_origins,
+        hook_origins=[
+            built.hooks[(h.event, h.matcher, h.command, h.async_hook)] for h in config.hooks
+        ],
         ignored=built.ignored,
         only_if_trusted=built.only_if_trusted,
         sources_read=read,
