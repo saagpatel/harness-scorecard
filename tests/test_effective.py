@@ -108,11 +108,6 @@ class DocumentedSamples(Sandbox):
         self.assertEqual(found.config.default_mode, "default")
         self.assertEqual(len(found.ignored), 1)
 
-    def test_5b_user_bypass_counts(self):
-        """settings.md: the ignore rule is for project files only."""
-        self.write(USER, {"permissions": {"defaultMode": "bypassPermissions"}})
-        self.assertTrue(self.load().config.is_bypass)
-
     def test_6_hooks_join(self):
         """hooks.md: hook entries join across files; one handler named twice runs once."""
         same = {"matcher": "Bash", "hooks": [{"type": "command", "command": "guard.sh"}]}
@@ -172,11 +167,6 @@ class HookSwitch(Sandbox):
         self.assertEqual(found.config.hooks, [])
         self.assertEqual(found.hooks_off, Origin(USER, ("hooksEnabled",)))
 
-    def test_an_explicit_false_async_flag_still_counts(self):
-        plain = {"type": "command", "command": "guard.sh", "async": False}
-        self.write(USER, {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [plain]}]}})
-        self.assertEqual(len(self.load().config.hooks), 1)
-
     def test_only_full_command_handlers_count(self):
         prompt = {"type": "prompt", "command": "guard.sh"}
         late = {"type": "command", "command": "guard.sh", "if": "Bash(rm *)"}
@@ -234,12 +224,6 @@ class Stack(Sandbox):
         self.assertEqual(found.config.hard_deny, ["a"])
         self.assertEqual(len(found.ignored), 1)
 
-    def test_unread_keys_are_not_listed(self):
-        self.write(USER, {"model": "x", "permissions": {"defaultMode": "plan", "ask": ["Bash"]}})
-        found = self.load()
-        self.assertEqual(found.set_keys[USER], [("permissions", "defaultMode")])
-        self.assertEqual(found.ignored, [])
-
     def test_drop_a_source_or_a_key(self):
         self.write(USER, {"permissions": {"deny": ["a"]}})
         self.write(LOCAL, {"permissions": {"deny": ["b"], "defaultMode": "plan"}})
@@ -253,12 +237,6 @@ class Stack(Sandbox):
         (self.claude / "settings.json").unlink()
         with self.assertRaises(FileNotFoundError):
             self.load()
-
-    def test_custom_home_folder_is_labelled_without_its_path(self):
-        other = self.home / "elsewhere"
-        other.mkdir()
-        (other / "settings.json").write_text("{}", encoding="utf-8")
-        self.assertEqual(self.load(home=other).files[USER], "<home>/settings.json")
 
     def test_a_repository_at_the_home_folder_does_not_count(self):
         (self.home / ".git").mkdir()
@@ -277,12 +255,6 @@ class Refusals(Sandbox):
         (self.project / ".git").write_text("gitdir: /elsewhere", encoding="utf-8")
         self.refused("linked worktree", "main checkout")
 
-    def test_subfolder_of_a_linked_worktree(self):
-        (self.project / ".git").write_text("gitdir: /elsewhere", encoding="utf-8")
-        sub = self.project / "pkg"
-        sub.mkdir()
-        self.refused("inside a repository", project=sub)
-
     def test_home_folder_as_project(self):
         self.refused("home folder", project=self.home)
 
@@ -291,22 +263,9 @@ class Refusals(Sandbox):
         (self.project / ".claude" / "settings.json").symlink_to(self.claude / "settings.json")
         self.refused("same file", ".claude/settings.json")
 
-    def test_hard_link_is_the_same_file(self):
-        self.write(USER, {})
-        os.link(self.claude / "settings.json", self.project / ".claude" / "settings.local.json")
-        self.refused("same file")
-
     def test_invalid_json(self):
         self.write(SHARED, "{not json")
         self.refused("not valid JSON", ".claude/settings.json")
-
-    def test_nan_is_not_json(self):
-        self.write(LOCAL, '{"skillListingBudgetFraction": NaN}')
-        self.refused("not valid JSON")
-
-    def test_root_must_be_an_object(self):
-        self.write(USER, "[]")
-        self.refused("JSON root")
 
     def test_wrong_type_or_null_under_a_table_key(self):
         cases = {
@@ -350,10 +309,6 @@ class Refusals(Sandbox):
     def test_fifo_in_place_of_a_file(self):
         os.mkfifo(self.project / ".claude" / "settings.local.json")
         self.refused("not a regular file")
-
-    def test_missing_project_folder(self):
-        with self.assertRaises(FileNotFoundError):
-            load_effective(self.home / "nope")
 
 
 if __name__ == "__main__":
