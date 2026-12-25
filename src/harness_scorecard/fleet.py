@@ -146,7 +146,8 @@ def render_fleet_console(report: FleetReport) -> str:
         out.append("")
         out.append("  Worst first. Your home setup's grade after each project's overrides.")
         notes = cards[0].effective.not_read if cards and cards[0].effective else []
-        out.append("  Not read: " + "; ".join(notes))
+        if notes:
+            out.append("  Not read: " + "; ".join(notes))
     else:
         out.append(f"  {'GRADE':<6} {'SCORE':<6} {'TYPE':<12} {'WEAKEST':<10} HARNESS")
         out.extend(
@@ -162,9 +163,8 @@ def render_fleet_console(report: FleetReport) -> str:
             if report.effective
             else "  Skipped (no gradable harness):"
         )
-        out.extend(
-            f"    - {redact_text(err.path)}: {redact_text(err.message)}" for err in report.errors
-        )
+        text = clean if report.effective else redact_text
+        out.extend(f"    - {text(err.path)}: {text(err.message)}" for err in report.errors)
     return "\n".join(out)
 
 
@@ -195,6 +195,7 @@ def _harness_summary(card: Scorecard) -> dict[str, Any]:
 
 def to_fleet_dict(report: FleetReport) -> dict[str, Any]:
     """A JSON-serializable, redacted view of the fleet report."""
+    text = clean if report.effective else redact_text
     weakest = fleet_weakest_dimension(report.cards)
     worst = worst_offender(report.cards)
     data: dict[str, Any] = {
@@ -215,10 +216,7 @@ def to_fleet_dict(report: FleetReport) -> dict[str, Any]:
             else None
         ),
         "harnesses": [_harness_summary(card) for card in report.cards],
-        "errors": [
-            {"path": redact_text(err.path), "message": redact_text(err.message)}
-            for err in report.errors
-        ],
+        "errors": [{"path": text(err.path), "message": text(err.message)} for err in report.errors],
     }
     if report.effective:
         data["effective"] = True

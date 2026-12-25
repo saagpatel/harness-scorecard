@@ -64,9 +64,22 @@ class FleetEffective(Sandbox):
         for reason in ("inside a repository", "wrong value type", "home folder", "(1 harness)"):
             self.assertIn(reason, out)
 
+    def test_project_values_and_odd_folder_names_do_not_reach_the_fleet_output(self):
+        marker = "MARKER-pw-hunter2@host.example"
+        loud = self.project_named(
+            "odd\x1b[2Jname", {"permissions": {"deny": [f"Bash(curl {marker})"]}}, {"model": marker}
+        )
+        broken = self.project_named("broken", {"env": {"A": [marker]}})
+        for extra in ((), ("--format", "json")):
+            code, out, _ = self.run_fleet([loud, broken], *extra)
+            self.assertEqual(code, 2)
+            self.assertNotIn("MARKER", out)
+            self.assertNotIn("\x1b", out)
+
     def test_a_missing_project_is_an_error_not_a_free_grade(self):
         code, out, _ = self.run_fleet([self.home / "missing"])
         self.assertEqual(code, 2)
+        self.assertNotIn("Not read:", out)
         self.assertIn("no such file", out.lower())
 
     def test_without_the_option_the_fleet_output_has_no_effective_parts(self):
