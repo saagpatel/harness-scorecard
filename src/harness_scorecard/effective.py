@@ -132,6 +132,11 @@ def _refuse(token: str) -> None:
     raise ValueError(token)  # NaN and Infinity are not JSON
 
 
+def _is_number(value: object, *, whole: bool = False) -> bool:
+    """A JSON number (an integer when ``whole``); a boolean is not a number."""
+    return isinstance(value, int if whole else int | float) and not isinstance(value, bool)
+
+
 def _wrong_types(data: dict[str, Any]) -> list[str]:
     """Keys this module applies that hold the wrong type (null included)."""
     perms = data.get("permissions", {})
@@ -146,6 +151,8 @@ def _wrong_types(data: dict[str, Any]) -> list[str]:
         "worktree": isinstance(tree, dict)
         and bool(tree)
         and isinstance(tree.get("enabled", True), bool),
+        "skillListingBudgetFraction": _is_number(data.get("skillListingBudgetFraction", 0.5)),
+        "maxSkillDescriptionChars": _is_number(data.get("maxSkillDescriptionChars", 1), whole=True),
         "disableAllHooks": isinstance(data.get("disableAllHooks", False), bool),
         "hooksEnabled": isinstance(data.get("hooksEnabled", True), bool),
     }
@@ -214,9 +221,10 @@ def _hooks(
                     hooks, raw["disableAllHooks"] = [], True
                     out.applied.append(Change(file, key, "hooks off"))
                 break
-    if base.raw_settings.get("disableAllHooks") is True and any(
-        f.get("disableAllHooks") is False for f in files.values()
-    ):
+    project = [
+        files[f]["disableAllHooks"] for f in (LOCAL, SHARED) if "disableAllHooks" in files[f]
+    ]
+    if base.raw_settings.get("disableAllHooks") is True and project[:1] == [False]:
         out.notes.append(
             "A project sets disableAllHooks false while hooks are off. The hooks page says the "
             f"project wins; a live check on Claude Code {CLAUDE_CODE_VERSION} saw the user "
@@ -229,11 +237,13 @@ def _rules(out: EffectiveHarness, files: dict[str, dict[str, Any]]) -> None:
     """Add deny rules, apply a project mode, and list what is not counted."""
     cfg = out.config
     deny, mode, decided = list(cfg.deny), cfg.default_mode, False
+    known = set(deny)
     for file in (LOCAL, SHARED):  # highest first
         data = files[file]
         perms = data.get("permissions", {})
         for rule in perms.get("deny", []):
-            if rule not in deny:
+            if rule not in known:
+                known.add(rule)
                 deny.append(rule)
                 out.applied.append(Change(file, "permissions.deny", rule))
         present = {
@@ -243,11 +253,13 @@ def _rules(out: EffectiveHarness, files: dict[str, dict[str, Any]]) -> None:
         }
         out.not_counted += [Change(file, k, _NOT_COUNTED[k]) for k, here in present.items() if here]
         value = perms.get("defaultMode")
-        if value is None or decided:
-            continue
         key = "permissions.defaultMode"
-        if value in ("auto", "bypassPermissions"):
+        if value is None:
+            continue
+        if value in ("auto", "bypassPermissions"):  # listed even when a higher file decided
             out.not_counted.append(Change(file, key, f"{value} is ignored from project files"))
+        elif decided:
+            continue
         elif cfg.is_bypass:
             out.not_counted.append(
                 Change(file, key, "home mode is bypass: a project mode could only raise the grade")
