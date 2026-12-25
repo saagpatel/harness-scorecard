@@ -1,0 +1,286 @@
+"""``load_effective``: the home folder's grade after one project's overrides.
+
+Docs: https://code.claude.com/docs/en/settings.md and hooks.md, read 2026-12-24, Claude Code
+2.1.357. Every test builds a made-up HOME in a temp folder; the real home is never read.
+"""
+
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from harness_scorecard.checks import ALL_CHECKS
+from harness_scorecard.discovery import load_harness
+from harness_scorecard.effective import LOCAL, SHARED, Change, load_effective
+from harness_scorecard.parsing import HarnessInputError
+from harness_scorecard.policy import EMPTY_POLICY
+from harness_scorecard.scoring import score_harness
+
+FIXTURES = Path(__file__).parent / "fixtures"
+STRONG = FIXTURES / "strong_harness"
+SETTINGS = {SHARED: "settings.json", LOCAL: "settings.local.json"}
+
+
+def grade(config):
+    return score_harness(config, ALL_CHECKS, EMPTY_POLICY)
+
+
+class Sandbox(unittest.TestCase):
+    """A made-up HOME holding ``~/.claude`` (the strong fixture) and a project ``proj``."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name).resolve() / "home"
+        self.claude = self.home / ".claude"
+        self.project = self.home / "proj"
+        (self.project / ".claude").mkdir(parents=True)
+        shutil.copytree(STRONG, self.claude)
+        for patch in (
+            mock.patch.dict(os.environ, {"HOME": str(self.home), "USERPROFILE": str(self.home)}),
+            mock.patch.object(Path, "home", return_value=self.home),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def settings(self, **keys):
+        """Rewrite the home settings with extra keys."""
+        path = self.claude / "settings.json"
+        path.write_text(json.dumps({**json.loads(path.read_text()), **keys}), encoding="utf-8")
+
+    def write(self, file, data):
+        text = data if isinstance(data, str) else json.dumps(data)
+        (self.project / ".claude" / SETTINGS[file]).write_text(text, encoding="utf-8")
+
+    def load(self):
+        return load_effective(self.project)
+
+    def refused(self, *needles, project=None):
+        with self.assertRaises(HarnessInputError) as caught:
+            load_effective(project or self.project)
+        for needle in needles:
+            self.assertIn(needle, str(caught.exception))
+
+
+@unittest.skipIf(sys.platform == "win32", "not supported on Windows")
+class Proofs(Sandbox):
+    def test_an_empty_project_grades_like_the_home_folder_on_several_fixtures(self):
+        for fixture in (
+            STRONG,
+            FIXTURES / "weak_harness",
+            FIXTURES.parent.parent / "examples" / "sample-harness",
+        ):
+            with self.subTest(fixture=fixture.name):
+                shutil.rmtree(self.claude)
+                shutil.copytree(fixture, self.claude)
+                self.assertEqual(grade(self.load().config), grade(load_harness(self.claude)))
+
+    def test_strong_home_alone_is_a_and_one_project_line_gives_f_naming_file_and_key(self):
+        self.assertEqual(grade(self.load().config).grade.value, "A")
+        self.write(SHARED, {"disableAllHooks": True})
+        found = self.load()
+        self.assertEqual(grade(found.config).grade.value, "F")
+        self.assertEqual(
+            found.applied, [Change(".claude/settings.json", "disableAllHooks", "hooks off")]
+        )
+
+    def test_project_hooks_switch_precedence_and_never_turn_hooks_on(self):
+        """hooks.md: the highest file decides; a live check saw a home true beat a project false."""
+        self.write(SHARED, {"hooksEnabled": False})
+        self.write(LOCAL, {"hooksEnabled": True})
+        self.assertTrue(self.load().config.hooks)
+        self.write(LOCAL, {"hooksEnabled": False})
+        self.assertEqual(self.load().config.hooks, [])
+        self.settings(disableAllHooks=True)
+        self.write(SHARED, {})
+        self.write(LOCAL, {"disableAllHooks": False})
+        found = self.load()
+        self.assertEqual((found.config.hooks, len(found.notes)), ([], 1))
+
+
+@unittest.skipIf(sys.platform == "win32", "not supported on Windows")
+class Samples(Sandbox):
+    """The eight documented samples, as far as this design carries them."""
+
+    def test_1_deny_lists_merge(self):
+        """settings.md: array settings such as permissions.deny combine across files."""
+        self.write(SHARED, {"permissions": {"deny": ["WebFetch", "Bash(x)"]}})
+        self.write(LOCAL, {"permissions": {"deny": ["Bash(x)", "Read(y)"]}})
+        found = self.load()
+        base = load_harness(self.claude).deny
+        self.assertEqual(
+            found.config.deny,
+            [*base, *(r for r in ("WebFetch", "Bash(x)", "Read(y)") if r not in base)],
+        )
+        self.assertIn(
+            Change(".claude/settings.local.json", "permissions.deny", "Read(y)"), found.applied
+        )
+
+    def test_2_local_beats_shared(self):
+        """settings.md: precedence is local, then shared, then user."""
+        self.write(SHARED, {"permissions": {"defaultMode": "acceptEdits"}})
+        self.write(LOCAL, {"permissions": {"defaultMode": "plan"}})
+        self.assertEqual(self.load().config.default_mode, "plan")
+
+    def test_3_shared_beats_user(self):
+        """settings.md: a shared project value wins over the user value."""
+        self.settings(permissions={"defaultMode": "plan"})
+        self.write(SHARED, {"permissions": {"defaultMode": "dontAsk"}})
+        self.assertEqual(self.load().config.default_mode, "dontAsk")
+
+    def test_4_and_5_project_bypass_and_auto_are_ignored_and_listed(self):
+        """settings.md: auto and bypassPermissions do nothing from project files."""
+        self.write(SHARED, {"permissions": {"defaultMode": "bypassPermissions"}})
+        self.write(LOCAL, {"permissions": {"defaultMode": "auto"}})
+        found = self.load()
+        self.assertEqual(found.config.default_mode, load_harness(self.claude).default_mode)
+        self.assertEqual(
+            [c.file for c in found.not_counted],
+            [".claude/settings.local.json", ".claude/settings.json"],
+        )
+
+    def test_6_project_hooks_do_not_join_they_are_listed_as_not_counted(self):
+        """hooks.md: settings hooks wait for folder trust, so a project hook earns nothing."""
+        hook = {"matcher": "Bash", "hooks": [{"type": "command", "command": "extra.sh"}]}
+        self.write(LOCAL, {"hooks": {"PreToolUse": [hook]}})
+        found = self.load()
+        self.assertEqual(found.config.hooks, load_harness(self.claude).hooks)
+        self.assertEqual(found.not_counted[0].key, "hooks")
+
+    def test_7_a_project_switches_hooks_off(self):
+        """hooks.md: disableAllHooks true switches every hook off (see the proofs above)."""
+        self.write(LOCAL, {"disableAllHooks": True})
+        self.assertEqual(self.load().config.hooks, [])
+
+    def test_8_project_allow_rules_wait_for_trust(self):
+        """settings.md: allow rules in the committed file apply only after the folder is trusted."""
+        self.write(SHARED, {"permissions": {"allow": ["Bash(*)"]}})
+        found = self.load()
+        self.assertEqual(found.config.allow, load_harness(self.claude).allow)
+        self.assertEqual(found.not_counted[0].key, "permissions.allow")
+
+
+@unittest.skipIf(sys.platform == "win32", "not supported on Windows")
+class LoweringKeys(Sandbox):
+    """The keys the checks read that a project could lower: env names and worktree."""
+
+    def test_env_differing_text_removes_credit_and_three_sources_restore_it(self):
+        self.settings(
+            env={
+                "MAX_MCP_OUTPUT_TOKENS": 1,
+                "DISABLE_TELEMETRY": "1",
+                "DISABLE_ERROR_REPORTING": "1",
+            }
+        )
+        self.write(
+            SHARED, {"env": {"MAX_MCP_OUTPUT_TOKENS": True, "DISABLE_TELEMETRY": "0", "X": "1"}}
+        )
+        self.write(LOCAL, {"env": {"DISABLE_TELEMETRY": "1"}})
+        found = self.load()
+        self.assertEqual(
+            found.config.env, {"DISABLE_TELEMETRY": "1", "DISABLE_ERROR_REPORTING": "1"}
+        )
+        self.assertEqual([c.key for c in found.not_counted], ["env.X"])
+
+    def test_the_penalty_variable_counts_from_a_project(self):
+        self.write(LOCAL, {"env": {"CLAUDE_CODE_SUBAGENT_MODEL": "m"}})
+        self.assertIn("CLAUDE_CODE_SUBAGENT_MODEL", self.load().config.env)
+
+    def test_worktree_can_be_lowered_but_not_added(self):
+        self.settings(worktree={"enabled": True})
+        self.write(SHARED, {"worktree": {"enabled": False}})
+        self.assertNotIn("worktree", self.load().config.raw_settings)
+        self.write(SHARED, {"worktree": {"enabled": True}})
+        self.assertEqual(self.load().config.raw_settings["worktree"], {"enabled": True})
+        shutil.rmtree(self.claude)
+        shutil.copytree(FIXTURES / "weak_harness", self.claude)
+        self.write(SHARED, {"worktree": {"enabled": True}})
+        found = self.load()
+        self.assertNotIn("worktree", found.config.raw_settings)
+        self.assertEqual(found.not_counted[0].key, "worktree")
+
+
+@unittest.skipIf(sys.platform == "win32", "not supported on Windows")
+class Refusals(Sandbox):
+    def test_project_folder_must_exist_and_not_be_the_home_folder(self):
+        with self.assertRaises(FileNotFoundError):
+            load_effective(self.home / "nope")
+        self.refused("home folder", project=self.home)
+
+    def test_subfolder_worktree_and_odd_git_entries(self):
+        (self.home / "repo" / "pkg").mkdir(parents=True)
+        (self.home / "repo" / ".git").mkdir()
+        self.refused(
+            "inside a repository", str(self.home / "repo"), project=self.home / "repo" / "pkg"
+        )
+        (self.project / ".git").write_text("gitdir: /elsewhere", encoding="utf-8")
+        self.refused("not a real .git folder")
+        (self.project / ".git").unlink()
+        (self.project / ".git").symlink_to(self.home / "repo" / ".git")
+        self.refused("not a real .git folder")
+
+    def test_a_repository_above_home_counts_but_one_at_home_does_not(self):
+        (self.home / ".git").mkdir()
+        self.assertEqual(self.load().project, self.project)
+        (self.home.parent / ".git").mkdir()
+        self.refused("inside a repository")
+
+    def test_links_are_refused(self):
+        outside = self.home / "other.json"
+        outside.write_text("{}", encoding="utf-8")
+        (self.project / ".claude" / "settings.json").symlink_to(outside)
+        self.refused(".claude/settings.json", "link")
+        shutil.rmtree(self.project / ".claude")
+        (self.project / ".claude").symlink_to(self.home / ".claude")
+        self.refused("link")
+
+    def test_bad_files(self):
+        for text, needle in (
+            ("{nope", "not valid JSON"),
+            ('{"a": NaN}', "not valid JSON"),
+            ("[]", "JSON root"),
+        ):
+            with self.subTest(text=text):
+                self.write(LOCAL, text)
+                self.refused(".claude/settings.local.json", needle)
+        self.write(SHARED, '{"a": "' + "x" * 1_000_001 + '"}')
+        self.refused("larger than")
+        (self.project / ".claude" / "settings.json").unlink()
+        (self.project / ".claude" / "settings.json").mkdir()
+        self.refused("not a regular file")
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "needs os.mkfifo")
+    def test_a_fifo_is_refused_without_blocking(self):
+        os.mkfifo(self.project / ".claude" / "settings.local.json")
+        self.refused("not a regular file")
+
+    def test_wrong_types_under_a_key_that_is_applied(self):
+        cases = {
+            "permissions": {"permissions": None},
+            "permissions.deny": {"permissions": {"deny": "Read"}},
+            "permissions.defaultMode": {"permissions": {"defaultMode": "yolo"}},
+            "env": {"env": {"A": None}},
+            "worktree": {"worktree": True},
+            "disableAllHooks": {"disableAllHooks": None},
+            "hooksEnabled": {"hooksEnabled": "no"},
+        }
+        for key, data in cases.items():
+            with self.subTest(key=key):
+                self.write(LOCAL, data)
+                self.refused(key, ".claude/settings.local.json")
+
+    def test_missing_home_settings_and_windows(self):
+        (self.claude / "settings.json").unlink()
+        shutil.rmtree(self.claude / "hooks")
+        with self.assertRaises(FileNotFoundError):
+            self.load()
+        with mock.patch.object(sys, "platform", "win32"):
+            self.refused("not supported on Windows")
+
+
+if __name__ == "__main__":
+    unittest.main()
