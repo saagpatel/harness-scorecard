@@ -13,7 +13,7 @@ The rubric is the product: every check traces to a **documented red-team failure
 ```text
 $ harness-scorecard scan examples/sample-harness
 
-Harness Scorecard  v1.9.0
+Harness Scorecard  v1.9.1
 Target: examples/sample-harness   (claude-code)
 
   GRADE:  F        overall 0.26 / 1.00
@@ -217,15 +217,25 @@ harness-scorecard scan ~/Projects/my-app --effective --home ~/.claude
 ```
 
 The claim is exactly: *your home setup's grade after this project's overrides*. The home folder is
-graded by the ordinary scan; `--effective` applies only what the project's `.claude/settings.json`
+graded by the ordinary scan, but from its `settings.json` alone: Claude Code reads
+`~/.claude/settings.local.json` only in sessions started in the home folder itself, so that file is
+not counted, and the report says so when it exists. A home folder without a `settings.json` is
+refused. `--effective` applies only what the project's `.claude/settings.json`
 and `.claude/settings.local.json` change: hooks switched off, added deny rules, a permission mode,
 and a differing `env`, `worktree` or skill-catalog value (which removes the home credit for that
 key). Project allow rules, hooks, `autoMode`, project `auto` and `bypassPermissions`, and new env
 names are listed as not counted; a project never raises the grade except by adding deny rules. The
 report names every file and key it applied or removed, the change that weakens the grade most,
 and what was not read (organization and command-line settings, plugins, environment variables,
-trust state). Known limits of the ordinary scan apply too. The project must be a repository root
-or outside any repository. Not supported on Windows yet.
+trust state). Known limits of the ordinary scan apply too.
+
+Claude Code can skip a whole settings file over one value its schema rejects. So a home or project
+file with a wrong type under `permissions` (`allow`, `deny`, `defaultMode`), `hooks`, `autoMode`,
+`model`, `env`, `worktree`, `disableAllHooks` or the two skill-catalog keys is refused (exit 2), not
+graded. Only these keys are checked, not Claude Code's full settings schema: a file with another
+rejected value is still graded as if it took effect.
+
+The project must be a repository root or outside any repository. Not supported on Windows yet.
 
 `harness-scorecard fleet ~/Projects/*/ --effective` does this for many projects at once, worst
 first, with the main weakening file and key per project. A folder the loader refuses is listed
@@ -401,7 +411,7 @@ with `approval_policy = "never"`. Console, JSON, HTML, SARIF, and summary scorec
 
 ## Status
 
-Version 1.14.0 uses rubric 1.9.0.
+Version 1.14.0 uses rubric 1.9.0. This checkout uses rubric 1.9.1.
 `harness-scorecard --version` shows both the installed package version and its rubric.
 CI tests Python 3.12 through 3.15.
 

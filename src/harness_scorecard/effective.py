@@ -1,10 +1,12 @@
 """Your home setup's grade after this project's overrides.
 
-The home folder is graded by the existing loader, untouched. This module only applies what a
+The home folder is graded by the existing loader from its ``settings.json`` alone: Claude Code
+reads the ``settings.local.json`` next to it only in sessions started in the home folder itself,
+so that file is not read here, and a note says so when it exists. This module then applies what a
 project's two settings files change about that result, and lists what it did not count:
 
-* ``disableAllHooks: true`` or ``hooksEnabled: false`` turns hooks off (the highest project file
-  that sets the key decides). A project never turns hooks back on.
+* ``disableAllHooks: true`` turns hooks off (the highest project file that sets the key
+  decides). A project never turns hooks back on.
 * ``permissions.deny`` rules are added. ``permissions.defaultMode`` is applied unless it is
   ``auto`` or ``bypassPermissions`` (ignored from project files) or home is already bypass.
 * ``env``, ``worktree`` and the two skill-catalog keys: a project value that differs from home
@@ -14,9 +16,11 @@ project's two settings files change about that result, and lists what it did not
   key that home does not set, is listed as not counted. A project never raises the grade
   except by adding deny rules.
 
-Project files must be plain files (not links, at most 1 MB, a JSON object, right types under the
-keys it applies; a deny rule is at most 1000 characters with at most 16 ``[``) or
-``HarnessInputError`` names the file and key. The project must exist, be a
+Project files must be plain files (not links, at most 1 MB, a JSON object; a deny rule is at most
+1000 characters with at most 16 ``[``) or ``HarnessInputError`` names the file and key. The same
+error is raised when the home file or a project file holds a wrong type under a key listed in
+``_wrong_types``: Claude Code can skip a whole settings file over one value its schema rejects.
+Only those keys are checked, not the full schema. The project must exist, be a
 repository root (a real ``.git`` folder) or lie outside any repository (one rooted at the home
 folder does not count), and not be the home folder. Not supported on Windows. Not read:
 organization and command-line settings, plugins, environment variables, trust state, and
@@ -34,8 +38,8 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from harness_scorecard.discovery import HarnessConfig, load_harness
-from harness_scorecard.parsing import HarnessInputError
+from harness_scorecard.discovery import HarnessConfig, load_harness, starts_at_source
+from harness_scorecard.parsing import HarnessInputError, refuse_constant
 
 if TYPE_CHECKING:
     from collections.abc import Collection
@@ -52,6 +56,10 @@ _NOT_COUNTED = {
     "hooks": "project hooks may wait for folder trust",
     "autoMode": "autoMode counts from user settings only",
 }
+_HOME_LOCAL = (
+    "The home folder's settings.local.json was not counted: Claude Code reads it only in "
+    "sessions started in the home folder itself."
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,6 +77,7 @@ class EffectiveHarness:
 
     config: HarnessConfig
     project: Path
+    home: HarnessConfig  # the home config alone, before the project's overrides
     applied: list[Change] = field(default_factory=list)
     not_counted: list[Change] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
@@ -138,7 +147,7 @@ def _read(project: Path, name: str) -> dict[str, Any]:
         msg = f"{label}: larger than {MAX_BYTES} bytes."
         raise HarnessInputError(msg)
     try:
-        data = json.loads(raw.decode("utf-8"), parse_constant=_refuse)
+        data = json.loads(raw.decode("utf-8"), parse_constant=refuse_constant)
     except (ValueError, RecursionError):
         data = None  # raised below, outside this block, so the error carries none of the text
     if data is None:
@@ -148,10 +157,6 @@ def _read(project: Path, name: str) -> dict[str, Any]:
         msg = f"{label}: JSON root must be an object."
         raise HarnessInputError(msg)
     return data
-
-
-def _refuse(token: str) -> None:
-    raise ValueError(token)  # NaN and Infinity are not JSON
 
 
 def _rule_ok(rule: object) -> bool:
@@ -201,35 +206,58 @@ def _is_number(value: object, *, whole: bool = False) -> bool:
     return isinstance(value, int if whole else int | float) and not isinstance(value, bool)
 
 
-def _wrong_types(data: dict[str, Any]) -> list[str]:
-    """Keys this module applies that hold the wrong type (null included)."""
+def _texts(value: object) -> bool:
+    """A list that holds only text."""
+    return isinstance(value, list) and all(isinstance(v, str) for v in value)
+
+
+def _group_ok(group: object) -> bool:
+    if not isinstance(group, dict) or not isinstance(group.get("matcher", ""), str):
+        return False
+    hooks = group.get("hooks")
+    return isinstance(hooks, list) and all(
+        isinstance(h, dict) and isinstance(h.get("command", ""), str) for h in hooks
+    )
+
+
+def _hooks_ok(hooks: object) -> bool:
+    """``{event: [{"matcher": text, "hooks": [{"command": text}]}]}``, as far as it is read."""
+    return isinstance(hooks, dict) and all(
+        isinstance(groups, list) and all(_group_ok(g) for g in groups) for groups in hooks.values()
+    )
+
+
+def _wrong_types(data: dict[str, Any], *, home: bool = False) -> list[str]:
+    """Known keys that hold the wrong type (null included).
+
+    The limits on deny rules are for project files only.
+    """
     perms = data.get("permissions", {})
     if not isinstance(perms, dict):
         return ["permissions"]
-    deny, env, tree = perms.get("deny", []), data.get("env", {}), data.get("worktree", {"x": 1})
+    deny, env, tree = perms.get("deny", []), data.get("env", {}), data.get("worktree", {})
+    auto = data.get("autoMode", {})
     ok = {
-        "permissions.deny": isinstance(deny, list) and all(_rule_ok(r) for r in deny),
+        "permissions.deny": _texts(deny) and (home or all(_rule_ok(r) for r in deny)),
+        "permissions.allow": _texts(perms.get("allow", [])),
         "permissions.defaultMode": perms.get("defaultMode", "default") in _MODES,
+        "hooks": _hooks_ok(data.get("hooks", {})),
+        "autoMode": isinstance(auto, dict) and _texts(auto.get("hard_deny", [])),
+        "model": isinstance(data.get("model", ""), str),
         "env": isinstance(env, dict)
         and all(isinstance(v, str | int | float) for v in env.values()),
-        "worktree": isinstance(tree, dict)
-        and bool(tree)
-        and isinstance(tree.get("enabled", True), bool),
+        "worktree": isinstance(tree, dict) and isinstance(tree.get("enabled", True), bool),
         "skillListingBudgetFraction": _is_number(data.get("skillListingBudgetFraction", 0.5)),
         "maxSkillDescriptionChars": _is_number(data.get("maxSkillDescriptionChars", 1), whole=True),
         "disableAllHooks": isinstance(data.get("disableAllHooks", False), bool),
-        "hooksEnabled": isinstance(data.get("hooksEnabled", True), bool),
     }
     return [key for key, good in ok.items() if not good]
-
-
-_SWITCH_OFF = {"disableAllHooks": True, "hooksEnabled": False}  # the values that stop hooks
 
 
 def _without(data: dict[str, Any], key: str) -> dict[str, Any]:
     """``data`` minus one applied key; ``data`` itself when the key is not there.
 
-    A hook switch with a harmless value (``hooksEnabled: true``) is left in place.
+    A harmless ``disableAllHooks: false`` is left in place.
     """
     head, _, tail = key.partition(".")
     section = data.get(head)
@@ -238,7 +266,7 @@ def _without(data: dict[str, Any], key: str) -> dict[str, Any]:
             return data
         kept = {k: v for k, v in section.items() if (_name(k) if head == "env" else k) != tail}
         return data if len(kept) == len(section) else {**data, head: kept}
-    if key in _SWITCH_OFF and section is not _SWITCH_OFF[key]:
+    if key == "disableAllHooks" and section is not True:
         return data
     return {k: v for k, v in data.items() if k != key}
 
@@ -266,6 +294,29 @@ def load_effective(
     raise HarnessInputError(msg)
 
 
+def _load_home(home_dir: Path) -> tuple[HarnessConfig, bool]:
+    """The home config from ``settings.json`` alone, and whether a local file lies next to it."""
+    try:
+        has_local = os.path.lexists(home_dir / "settings.local.json")
+        if has_local and not (home_dir / "settings.json").exists():
+            msg = f"No settings.json found at {home_dir}. {_HOME_LOCAL}"
+            raise FileNotFoundError(msg)
+        base = load_harness(home_dir, with_local=False)
+    except HarnessInputError:
+        problem = "unreadable or not valid JSON"
+    except RecursionError:
+        problem = "nested too deeply"
+    else:
+        problem = ""
+    if problem:
+        msg = f"{home_dir}: a settings file is {problem}."
+        raise HarnessInputError(msg)
+    if bad := _wrong_types(base.raw_settings, home=True):
+        msg = f"{home_dir / 'settings.json'}: '{bad[0]}' has the wrong value type."
+        raise HarnessInputError(msg)
+    return base, has_local
+
+
 def _load(
     project: Path | str, home: Path | str | None, without: Collection[tuple[str, str]]
 ) -> EffectiveHarness:
@@ -276,23 +327,15 @@ def _load(
     home_dir = (Path(home) if home is not None else user_home / ".claude").expanduser()
     project = Path(project).expanduser().resolve(strict=True)
     _check_project(project, user_home.resolve(), home_dir)
-    try:
-        base = load_harness(home_dir)
-    except HarnessInputError:
-        problem = "unreadable or not valid JSON"
-    except RecursionError:
-        problem = "nested too deeply"
-    else:
-        problem = ""
-    if problem:
-        msg = f"{home_dir}: a settings file is {problem}."
-        raise HarnessInputError(msg)
+    base, has_local = _load_home(home_dir)
     files = {SHARED: _read(project, "settings.json"), LOCAL: _read(project, "settings.local.json")}
     for file, data in files.items():
         if bad := _wrong_types(data):
             msg = f"{file}: '{bad[0]}' {_deny_limits(bad[0], data) or 'has the wrong value type'}."
             raise HarnessInputError(msg)
-    out = EffectiveHarness(base, project)
+    out = EffectiveHarness(base, project, base)
+    if has_local:
+        out.notes.append(_HOME_LOCAL)
     for file, key in without:
         left = _without(files[file], key)
         if left != files[file]:
@@ -310,17 +353,13 @@ def _hooks(
 ) -> list[Any]:
     """Hooks after the project's switches. A project never turns hooks back on."""
     hooks = base.hooks
-    for key, off in (("hooksEnabled", False), ("disableAllHooks", True)):
-        for file in (LOCAL, SHARED):  # the highest file that sets the key decides
-            if key in files[file]:
-                if files[file][key] is off:
-                    hooks, raw["disableAllHooks"] = [], True
-                    out.applied.append(Change(file, key, "hooks off"))
-                break
-    project = [
-        files[f]["disableAllHooks"] for f in (LOCAL, SHARED) if "disableAllHooks" in files[f]
-    ]
-    if base.raw_settings.get("disableAllHooks") is True and project[:1] == [False]:
+    key = "disableAllHooks"
+    project = [(f, files[f][key]) for f in (LOCAL, SHARED) if key in files[f]]
+    file, value = project[0] if project else ("", None)  # the highest file that sets it decides
+    if value is True:
+        hooks, raw[key] = [], True
+        out.applied.append(Change(file, key, "hooks off"))
+    if base.raw_settings.get(key) is True and value is False:
         out.notes.append(
             "A project sets disableAllHooks false while home turns hooks off. The hooks page "
             f"says the project wins; a live check on Claude Code {CLAUDE_CODE_VERSION} saw the "
@@ -333,13 +372,15 @@ def _rules(out: EffectiveHarness, files: dict[str, dict[str, Any]]) -> None:
     """Add deny rules, apply a project mode, and list what is not counted."""
     cfg = out.config
     deny, mode, decided = list(cfg.deny), cfg.default_mode, False
-    known = set(deny)
+    known = {r for r in deny if not starts_at_source(r)}  # /path means another folder here
+    from_project: list[str] = []
     for file in (LOCAL, SHARED):  # highest first
         data = files[file]
         perms = data.get("permissions", {})
         added = [r for r in dict.fromkeys(perms.get("deny", [])) if r not in known]
         known.update(added)
         deny += added
+        from_project += added
         if added:  # a count only: rule text may be private and never goes into the report
             noun = "rule" if len(added) == 1 else "rules"
             out.applied.append(Change(file, "permissions.deny", f"{len(added)} deny {noun} added"))
@@ -364,7 +405,7 @@ def _rules(out: EffectiveHarness, files: dict[str, dict[str, Any]]) -> None:
         else:
             mode, decided = value, True
             out.applied.append(Change(file, key, value))
-    out.config = replace(cfg, deny=deny, default_mode=mode)
+    out.config = replace(cfg, deny=deny, default_mode=mode, project_deny=from_project)
 
 
 def _env_and_worktree(

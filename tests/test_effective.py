@@ -87,16 +87,56 @@ class Proofs(Sandbox):
 
     def test_project_hooks_switch_precedence_and_never_turn_hooks_on(self):
         """hooks.md: the highest file decides; a live check saw a home true beat a project false."""
-        self.write(SHARED, {"hooksEnabled": False})
-        self.write(LOCAL, {"hooksEnabled": True})
+        self.write(SHARED, {"disableAllHooks": True})
+        self.write(LOCAL, {"disableAllHooks": False})
         self.assertTrue(self.load().config.hooks)
-        self.write(LOCAL, {"hooksEnabled": False})
+        self.write(LOCAL, {"disableAllHooks": True})
         self.assertEqual(self.load().config.hooks, [])
         self.settings(disableAllHooks=True)
         self.write(SHARED, {})
         self.write(LOCAL, {"disableAllHooks": False})
         found = self.load()
         self.assertEqual((found.config.hooks, len(found.notes)), ([], 1))
+
+    def test_hooks_enabled_is_no_documented_setting_and_changes_nothing(self):
+        for value in (False, True, "no"):
+            with self.subTest(value=value):
+                self.write(SHARED, {"hooksEnabled": value})
+                found = self.load()
+                self.assertEqual(found.config.hooks, load_harness(self.claude).hooks)
+                self.assertEqual((found.applied, found.not_counted), ([], []))
+
+
+@unittest.skipIf(sys.platform == "win32", "not supported on Windows")
+class HomeLocalFile(Sandbox):
+    """permissions.md: ~/.claude/settings.local.json is read only in sessions started in home."""
+
+    def test_guards_in_the_home_local_file_earn_nothing_and_a_note_says_so(self):
+        (self.claude / "settings.json").rename(self.claude / "settings.local.json")
+        (self.claude / "settings.json").write_text("{}", encoding="utf-8")
+        found = self.load()
+        self.assertEqual((found.config.deny, found.config.hooks), ([], []))
+        self.assertEqual(grade(found.config).grade.value, "F")
+        self.assertEqual(len(found.notes), 1)
+        self.assertIn("settings.local.json was not counted", found.notes[0])
+
+    def test_a_home_local_file_cannot_lift_a_bypass_and_is_not_even_parsed(self):
+        self.settings(permissions={"defaultMode": "bypassPermissions"})
+        local = self.claude / "settings.local.json"
+        for text in ('{"permissions": {"defaultMode": "plan"}}', "{broken"):
+            with self.subTest(text=text):
+                local.write_text(text, encoding="utf-8")
+                self.assertTrue(self.load().config.is_bypass)
+
+    def test_without_a_home_local_file_there_is_no_note(self):
+        self.assertEqual(self.load().notes, [])
+
+    def test_a_home_with_only_the_local_file_is_refused_with_the_reason(self):
+        (self.claude / "settings.json").rename(self.claude / "settings.local.json")
+        with self.assertRaises(FileNotFoundError) as caught:
+            self.load()
+        self.assertIn("No settings.json found", str(caught.exception))
+        self.assertIn("settings.local.json was not counted", str(caught.exception))
 
 
 @unittest.skipIf(sys.platform == "win32", "not supported on Windows")
@@ -139,6 +179,42 @@ class Samples(Sandbox):
             [c.file for c in found.not_counted],
             [".claude/settings.local.json", ".claude/settings.json"],
         )
+
+    def test_a_slash_rule_in_a_project_file_covers_the_projects_env_files(self):
+        """permissions.md: /path in project settings starts at the primary working directory."""
+        for home_rules in ([], ["Read(/**/.env*)"]):
+            self.settings(permissions={"deny": home_rules})
+            for file in (SHARED, LOCAL):
+                for rule, want in (
+                    ("Read(/**/.env*)", True),
+                    ("Read(/**)", True),
+                    ("Read(/.env*)", False),
+                    ("Read(/sub/**)", False),
+                ):
+                    with self.subTest(home=home_rules, file=file, rule=rule):
+                        self.write(file, {"permissions": {"deny": [rule]}})
+                        found = self.load()
+                        self.assertEqual(found.config.deny_covers_path("Read", "**/.env*"), want)
+                        self.assertFalse(found.config.deny_covers_path("Read", "~/.ssh"))
+                        self.assertEqual([c.key for c in found.applied], ["permissions.deny"])
+                self.write(file, {})
+            self.assertFalse(self.load().config.deny_covers_path("Read", "**/.env*"))
+
+    def test_a_project_mode_is_not_applied_over_a_bypass_home(self):
+        """Leaving bypass would make the home's autoMode.hard_deny count: a higher grade."""
+        self.settings(permissions={"defaultMode": "bypassPermissions"})
+        for file in (SHARED, LOCAL):
+            with self.subTest(file=file):
+                self.write(file, {"permissions": {"defaultMode": "plan"}})
+                found = self.load()
+                self.assertEqual(found.config.default_mode, "bypassPermissions")
+                self.assertEqual(grade(found.config), grade(load_harness(self.claude)))
+                self.assertEqual(found.applied, [])
+                self.assertEqual(
+                    [(c.file, c.key) for c in found.not_counted],
+                    [(file, "permissions.defaultMode")],
+                )
+                self.write(file, {})
 
     def test_6_project_hooks_do_not_join_they_are_listed_as_not_counted(self):
         """hooks.md: a project hook may wait for folder trust, so it earns nothing."""
@@ -285,8 +361,8 @@ class LoweringKeys(Sandbox):
         self.settings(skillListingBudgetFraction=0.5)
         self.write(SHARED, {"skillListingBudgetFraction": 0.5})
         self.assertIn("skillListingBudgetFraction", self.load().config.raw_settings)
-        self.settings(worktree={"enabled": 0})
-        self.write(LOCAL, {"worktree": {"enabled": False}})
+        self.settings(worktree={"x": 0})
+        self.write(LOCAL, {"worktree": {"x": False}})
         found = self.load()
         self.assertNotIn("worktree", found.config.raw_settings)
         self.assertIn("home value not counted", found.applied[-1].text)
@@ -380,7 +456,9 @@ class Refusals(Sandbox):
         os.mkfifo(self.project / ".claude" / "settings.local.json")
         self.refused("not a regular file")
 
-    def test_wrong_types_under_a_key_that_is_applied(self):
+    def test_wrong_types_under_a_known_key_are_refused_in_project_and_home_files(self):
+        """settings.md: a file with a value the schema rejects is skipped as a whole."""
+        guards = json.loads((self.claude / "settings.json").read_text())
         cases = {
             "permissions": {"permissions": None},
             "permissions.deny": {"permissions": {"deny": "Read"}},
@@ -388,14 +466,55 @@ class Refusals(Sandbox):
             "env": {"env": {"A": None}},
             "worktree": {"worktree": True},
             "disableAllHooks": {"disableAllHooks": None},
-            "hooksEnabled": {"hooksEnabled": "no"},
+            "permissions.allow": {"permissions": {"allow": ["Read", 5]}},
+            "hooks": {"hooks": "x"},
+            "autoMode": {"autoMode": []},
+            "model": {"model": 5},
             "skillListingBudgetFraction": {"skillListingBudgetFraction": True},
             "maxSkillDescriptionChars": {"maxSkillDescriptionChars": 1.5},
         }
         for key, data in cases.items():
             with self.subTest(key=key):
                 self.write(LOCAL, data)
-                self.refused(key, ".claude/settings.local.json")
+                self.refused(key, ".claude/settings.local.json", "wrong value type")
+                self.write(LOCAL, {})
+                self.settings(**data)
+                self.refused(key, str(self.claude / "settings.json"), "wrong value type")
+                (self.claude / "settings.json").write_text(json.dumps(guards), encoding="utf-8")
+        self.assertEqual(grade(self.load().config).grade.value, "A")
+
+    def test_wrong_types_inside_hooks_and_auto_mode_are_refused(self):
+        for hooks in (
+            {"Stop": {}},
+            {"Stop": ["x"]},
+            {"Stop": [{"matcher": "Bash"}]},
+            {"Stop": [{"matcher": 1, "hooks": []}]},
+            {"Stop": [{"hooks": ["x"]}]},
+            {"Stop": [{"hooks": [{"command": 1}]}]},
+        ):
+            with self.subTest(hooks=hooks):
+                self.write(SHARED, {"hooks": hooks})
+                self.refused("'hooks'", ".claude/settings.json")
+        self.write(SHARED, {"autoMode": {"hard_deny": "push to main"}})
+        self.refused("'autoMode'")
+
+    def test_the_project_only_limits_do_not_refuse_a_home_file(self):
+        self.settings(permissions={"deny": ["Bash(" + "x" * 1001 + ")"]})
+        self.assertEqual(len(self.load().config.deny), 1)
+
+    def test_nan_and_infinity_in_the_home_file_are_refused(self):
+        path = self.claude / "settings.json"
+        for word in ("NaN", "Infinity", "-Infinity"):
+            with self.subTest(word=word):
+                path.write_text(f'{{"skillListingBudgetFraction": {word}}}', encoding="utf-8")
+                self.refused("not valid JSON")
+
+    def test_an_empty_worktree_object_is_a_valid_value(self):
+        self.settings(worktree={})
+        self.write(SHARED, {"worktree": {}})
+        found = self.load()
+        self.assertEqual(found.config.raw_settings["worktree"], {})
+        self.assertEqual((found.applied, found.not_counted), ([], []))
 
     def test_missing_home_settings_and_windows(self):
         (self.claude / "settings.json").unlink()

@@ -12,6 +12,33 @@ All notable changes to Harness Scorecard are documented here. The format follows
   each applied change, the most weakening one, what was not counted and what was not read.
 - `fleet --effective` grades several projects the same way, worst first, with the main weakening
   file and key for each. A folder the loader refuses is listed with its reason and is not graded.
+- With `--effective`, only the home folder's `settings.json` counts. Its `settings.local.json` is
+  read by Claude Code only in sessions started in the home folder, so it earns nothing and the
+  report says so. A home folder that has only the local file is refused.
+- `--effective` refuses a home or project settings file with a wrong value type under a key it
+  uses. It does not check Claude Code's full settings schema, and the report says that.
+
+### Fixed
+
+- **Read and Edit deny paths are anchored as Claude Code documents them. Your grade may change.**
+  `/Users/alex/.ssh/**` is relative to the settings source, not absolute, and no longer counts as
+  protecting the home folder in HS-D1-01, HS-D1-04, HS-D1-06 and the claims audit (HS-D5-04). Nor
+  do `$HOME/...` and `${HOME}/...`. In HS-D1-01 `**/.ssh/**` no longer counts for a home folder,
+  nor `/**/.env*` in the scanned folder for `.env` files, and `*` no longer spans folders. The
+  absolute form `//Users/alex/.ssh/**` now counts there, as do `//**/.env*`, a bare `.env*` and a folder without
+  a wildcard (`~/.ssh`). An absolute rule must reach the scanned home when that is known. Write
+  `~/.ssh/**` or `//Users/alex/.ssh/**`. Codex grading is unchanged.
+- **`hooksEnabled: false` no longer turns hooks off for a Claude Code harness.** It is not a Claude
+  Code setting; `disableAllHooks` is.
+- **`NaN` and `Infinity` in a settings file or `hooks.json` are refused (exit 2) in every scan.**
+  They are not JSON, but such a file used to be graded, and `NaN` could even raise the score. This
+  holds for Claude Code and Codex folders.
+- A `Read(!...)` or `Edit(!...)` deny rule, which only takes paths out of other rules, no longer
+  passes HS-D1-04 or HS-D1-06 or backs a claim.
+- Reports shorten the home folder to `~` also when `HOME` is a symbolic link and the path is
+  given or resolved under its real location, and when a full stop follows the path.
+
+Rubric version: **1.9.1**. No checks or weights were added or changed.
 
 ## [1.14.0] - 2026-12-24
 

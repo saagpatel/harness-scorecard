@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import re
+from functools import lru_cache
 
 _HOME = os.path.expanduser("~")  # noqa: PTH111 - intentional: compare against $HOME literally
 
@@ -28,27 +29,41 @@ _PREFIXED_SECRET = re.compile(
 )
 
 
+@lru_cache(maxsize=8)
+def _homes(home: str) -> tuple[str, ...]:
+    """The home folder as named by ``$HOME`` and, when that is a link, as resolved.
+
+    Longest first: one spelling can be a part of the other (``/tmp/x`` and ``/private/tmp/x``).
+    """
+    if not home:
+        return ()
+    real = os.path.realpath(home)
+    return tuple(sorted({home, real} if real != os.sep else {home}, key=len, reverse=True))
+
+
 def redact_path(path: str) -> str:
     """Collapse the user's home directory to ``~`` so absolute paths don't identify them.
 
     Requires a path separator after the home prefix so a sibling user whose name shares a
     prefix (``/Users/alexandra`` vs home ``/Users/alex``) is left untouched, not mangled.
     """
-    if _HOME and (path == _HOME or path.startswith(_HOME + os.sep)):
-        return "~" + path[len(_HOME) :]
+    for home in _homes(_HOME):
+        if path == home or path.startswith(home + os.sep):
+            return "~" + path[len(home) :]
     return path
 
 
 def _redact_home(text: str) -> str:
     """Collapse the home dir to ``~`` wherever it appears in free text, not just as a prefix.
 
-    The negative lookahead ``(?![\\w.-])`` requires the next character after the home prefix to
-    be a path separator or boundary, so a sibling user (``/Users/alexandra`` vs home
-    ``/Users/alex``) is left untouched. ``_HOME`` is read at call time so tests can monkeypatch it.
+    The negative lookahead requires a path separator or boundary after the home prefix, so a
+    sibling user (``/Users/alexandra`` or ``/Users/alex.old`` vs home ``/Users/alex``) is left
+    untouched. A full stop that ends a sentence is a boundary. ``_HOME`` is read at call time so
+    tests can monkeypatch it.
     """
-    if not _HOME:
-        return text
-    return re.sub(re.escape(_HOME) + r"(?![\w.-])", "~", text)
+    for home in _homes(_HOME):
+        text = re.sub(re.escape(home) + r"(?![\w-]|\.+[\w-])", "~", text)
+    return text
 
 
 def redact_text(text: str) -> str:

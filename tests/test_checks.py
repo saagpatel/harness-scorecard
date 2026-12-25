@@ -1,5 +1,6 @@
 """D1 and D4 checks behave correctly, including the bypass-aware effective floor."""
 
+import time
 import unittest
 from pathlib import Path
 
@@ -53,6 +54,123 @@ class TestD1OnFixtures(unittest.TestCase):
         result = get_check("HS-D1-01").run(config)
         self.assertEqual(result.status, Status.PARTIAL)
         self.assertIsNone(result.triggered_gate_cap)
+
+
+class TestPathRuleAnchors(unittest.TestCase):
+    """permissions.md, "How path patterns match": what a Read or Edit path is relative to."""
+
+    def covers(self, path, *rules, root="/tmp/harness"):
+        config = make_config(root=Path(root), deny=[f"Read({rule})" for rule in rules])
+        return config.deny_covers_path("Read", path)
+
+    def test_home_and_absolute_forms_cover_a_home_folder(self):
+        for rule in (
+            "~/.ssh/**",
+            "~/**",
+            "//Users/alex/.ssh/**",
+            "//home/alex/.ssh/**",
+            "//c/Users/alex/.ssh/**",
+            "//Users/**",
+            "//home/*/.ssh/**",
+            "//**/.ssh/**",
+            "//**",
+            "//*/*/.ssh/**",
+            "~/.ssh",
+            "~/.ssh/",
+            "~/.ssh/*",
+            "~/.ssh/**/*",
+            "*",
+        ):
+            with self.subTest(rule=rule):
+                self.assertTrue(self.covers("~/.ssh", rule))
+
+    def test_other_forms_do_not_cover_a_home_folder(self):
+        for rule in (
+            "/Users/alex/.ssh/**",  # relative to the settings source
+            "/home/alex/.ssh/**",
+            "/**/.ssh/**",
+            "/**",
+            ".ssh/**",  # relative to the current directory
+            "**/.ssh/**",
+            "**",
+            "./~/.ssh/**",
+            "$HOME/.ssh/**",
+            "x/Users/alex/.ssh/**",
+            "//tmp/Users/alex/.ssh/**",
+            "//Users/alex/.sshx/**",
+            "!~/.ssh/**",
+            "//*/.ssh/**",  # one * is one folder
+            "//Users/*.ssh/**",
+            "~/.ssh/*/*",
+            "//",
+        ):
+            with self.subTest(rule=rule):
+                self.assertFalse(self.covers("~/.ssh", rule))
+
+    def test_folders_that_are_no_home_do_not_stand_for_one(self):
+        for start in ("//Users/", "//home/", "//c/Users/"):
+            for name in ("Shared", "Guest", "Public", "Default", "linuxbrew", ".ssh", ".hidden"):
+                for tail in ("**", ".ssh/**"):
+                    with self.subTest(rule=f"{start}{name}/{tail}"):
+                        self.assertFalse(self.covers("~/.ssh", f"{start}{name}/{tail}"))
+
+    def test_an_absolute_rule_must_reach_the_scanned_home_when_it_is_known(self):
+        for base in ("/Users", "/home"):
+            root = f"{base}/Alex/.claude"
+            for rule in (
+                "~/.ssh/**",
+                f"/{base}/Alex/.ssh/**",
+                f"/{base}/*/.ssh/**",
+                "//**/.ssh/**",
+            ):
+                with self.subTest(root=root, rule=rule):
+                    self.assertTrue(self.covers("~/.ssh", rule, root=root))
+            for name in ("sam", "Shared", "alexandra", ".ssh"):
+                with self.subTest(root=root, name=name):
+                    self.assertFalse(self.covers("~/.ssh", f"/{base}/{name}/**", root=root))
+        # A project's folder does not tell whose home it is.
+        self.assertTrue(self.covers("~/.ssh", "//Users/sam/**", root="/Users/alex/p/.claude"))
+
+    def test_matching_a_long_rule_takes_no_long_time(self):
+        started = time.monotonic()
+        for rule in ("//" + "**/" * 20_000 + "x", "//" + "*/" * 20_000, "~/" + "*a" * 5_000):
+            self.assertFalse(self.covers("~/.ssh", rule))
+        self.assertLess(time.monotonic() - started, 5)
+
+    def test_env_files_are_covered_below_the_current_directory_or_everywhere(self):
+        for rule in ("**/.env*", ".env*", "//**/.env*", "**", "*"):
+            with self.subTest(rule=rule):
+                self.assertTrue(self.covers("**/.env*", rule))
+        for rule in (
+            "/**/.env*",
+            "/.env*",
+            "./.env*",
+            ".env",
+            "~/**/.env*",
+            "!**/.env*",
+            "//workspace/**",
+            "//*/.env*",
+            "*/.env*",
+            "**/.env*/",
+        ):
+            with self.subTest(rule=rule):
+                self.assertFalse(self.covers("**/.env*", rule))
+
+    def test_a_single_slash_home_path_protects_no_token_store_or_wallet(self):
+        for check_id, tail in (("HS-D1-04", ".harness/.tokens/**"), ("HS-D1-06", "metamask/**")):
+            for start, status in (
+                ("/Users/alex/", Status.FAIL),
+                ("$HOME/", Status.FAIL),
+                ("${HOME}/", Status.FAIL),
+                ("!~/", Status.FAIL),
+                ("**/", Status.PASS),  # these two checks look for the name only
+                ("//Users/alex/", Status.PASS),
+                ("~/", Status.PASS),
+                ("/", Status.PASS),  # inside the folder of the settings file
+            ):
+                with self.subTest(check=check_id, start=start):
+                    config = make_config(deny=[f"Read({start}{tail})"])
+                    self.assertEqual(get_check(check_id).run(config).status, status)
 
 
 class TestD4BypassAwareness(unittest.TestCase):

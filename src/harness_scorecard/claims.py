@@ -31,7 +31,7 @@ from dataclasses import asdict, dataclass, field
 from enum import StrEnum
 from pathlib import Path
 
-from harness_scorecard.discovery import HarnessConfig
+from harness_scorecard.discovery import HarnessConfig, misses_home
 from harness_scorecard.discovery_codex import CodexConfig
 from harness_scorecard.guard_extract import extract_deny_blocks
 from harness_scorecard.parsing import matcher_matches_tool
@@ -465,7 +465,7 @@ def _declarative_backing(config: ClaimsConfig) -> list[tuple[str, str]]:
     if isinstance(config, CodexConfig):
         return [("config", rule) for rule in _codex_config_backing(config)]
     hard_deny_rules = config.hard_deny if config.hard_deny_effective else []
-    return [("deny", glob) for glob in config.deny] + [
+    return [("deny", glob) for glob in config.deny if not misses_home(glob)] + [
         ("hard_deny", rule) for rule in hard_deny_rules
     ]
 

@@ -193,7 +193,7 @@ class TestMatchingDesignLaw(unittest.TestCase):
 
     def test_tilde_path_meets_absolute_glob(self):
         # v2 recall regression: the path forms must canonicalize both directions.
-        self.assertTrue(match_tokens(["~/.ssh"], "Read(/Users/someone/.ssh/**)"))
+        self.assertTrue(match_tokens(["~/.ssh"], "Read(//Users/someone/.ssh/**)"))
         self.assertTrue(match_tokens(["/users/someone/.aws"], "Read(~/.aws/**)"))
 
     def test_single_bare_noun_is_never_backing(self):
@@ -228,7 +228,7 @@ class TestAuditEndToEnd(unittest.TestCase):
             self.root,
             rules={"sandboxing.md": RULES_MD},
             hook_scripts={"git-safety.sh": GIT_GUARD},
-            deny=["Read(/Users/someone/.ssh/**)", "Read(/Users/someone/.aws/**)"],
+            deny=["Read(//Users/someone/.ssh/**)", "Read(//Users/someone/.aws/**)"],
         )
         report = audit_claims(config)
         self.assertIs(self.by_text(report, "~/.ssh").status, ClaimStatus.ENFORCED_DENY)
@@ -240,6 +240,19 @@ class TestAuditEndToEnd(unittest.TestCase):
         self.assertEqual(len(report.hard_prose_only()), 1)
         self.assertEqual(report.blocks_found, 1)
         self.assertEqual(report.blocks_extracted, 1)
+
+    def test_a_single_slash_home_path_backs_no_claim(self):
+        # permissions.md: /Users/... is relative to the settings source, not absolute.
+        for tool in ("Read", "Edit"):
+            for start in ("/Users/someone", "/home/someone", "$HOME"):
+                with self.subTest(tool=tool, start=start):
+                    config = build_harness(
+                        self.root,
+                        rules={"sandboxing.md": RULES_MD},
+                        deny=[f"{tool}({start}/.ssh/**)"],
+                    )
+                    finding = self.by_text(audit_claims(config), "~/.ssh")
+                    self.assertIs(finding.status, ClaimStatus.PROSE_ONLY)
 
     def test_logic_guard_caps_at_candidate_never_enforced(self):
         config = build_harness(

@@ -1,6 +1,9 @@
 """Redaction correctness (review findings F5, F6) plus the core redaction guarantees."""
 
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
 from harness_scorecard import redaction
 from harness_scorecard.redaction import redact_path, redact_text
@@ -23,6 +26,27 @@ class TestRedactPath(unittest.TestCase):
     def test_sibling_user_with_shared_prefix_is_untouched(self):
         # F6: /Users/alexandra starts with /Users/alex but must NOT become ~andra.
         self.assertEqual(redact_path("/Users/alexandra/.claude"), "/Users/alexandra/.claude")
+
+
+class TestLinkedHome(unittest.TestCase):
+    def test_both_spellings_of_a_linked_home_collapse(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            real = Path(tmp).resolve() / "real"
+            link = Path(tmp).resolve() / "link"
+            real.mkdir()
+            link.symlink_to(real)
+            with mock.patch.object(redaction, "_HOME", str(link)):
+                for home in (real, link):
+                    self.assertEqual(redact_path(f"{home}/proj"), "~/proj")
+                    self.assertEqual(redact_text(f"at {home}/proj now"), "at ~/proj now")
+                    self.assertEqual(redact_path(f"{home}-other"), f"{home}-other")
+
+    def test_a_home_whose_real_path_holds_the_short_one_collapses_whole(self):
+        with (
+            mock.patch.object(redaction, "_HOME", "/tmp/linked-home"),
+            mock.patch("os.path.realpath", return_value="/private/tmp/linked-home"),
+        ):
+            self.assertEqual(redact_text("at /private/tmp/linked-home/proj"), "at ~/proj")
 
 
 class TestRedactText(unittest.TestCase):
@@ -73,6 +97,17 @@ class TestRedactTextHomePaths(unittest.TestCase):
         # A home path mid-sentence (not the whole string) must still be scrubbed.
         out = redact_text("config lives under /Users/alex/.claude/settings.json today")
         self.assertEqual(out, "config lives under ~/.claude/settings.json today")
+
+    def test_a_full_stop_after_the_home_path_does_not_hide_it(self):
+        for text, want in (
+            ("found at /Users/alex. The", "found at ~. The"),
+            ("found at /Users/alex.", "found at ~."),
+            ("see /Users/alex...", "see ~..."),
+            ("see /Users/alex.old/x", "see /Users/alex.old/x"),
+            ("see /Users/alex-2/x", "see /Users/alex-2/x"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(redact_text(text), want)
 
     def test_embedded_sibling_user_is_preserved(self):
         out = redact_text("see /Users/alexandra/.claude for the other config")

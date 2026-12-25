@@ -26,7 +26,15 @@ class TestInputErrors(unittest.TestCase):
     def test_invalid_json_and_non_object_roots(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "settings.json"
-            for content in ('{"hooks":', "[]", "null", "42"):
+            for content in (
+                '{"hooks":',
+                "[]",
+                "null",
+                "42",
+                '{"a": NaN}',
+                '{"a": Infinity}',
+                '{"a": [-Infinity]}',
+            ):
                 with self.subTest(content=content):
                     path.write_text(content)
                     self.assert_input_error(path, parsing.read_json)

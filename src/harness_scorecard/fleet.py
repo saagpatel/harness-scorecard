@@ -97,6 +97,12 @@ def rank_worst_first(cards: list[Scorecard]) -> list[Scorecard]:
     return sorted(cards, key=lambda c: (grade_rank(c.grade), c.overall_score, c.harness_path))
 
 
+def _effective_notes(cards: list[Scorecard]) -> list[str]:
+    """The notes of all effective cards, each once, redacted."""
+    notes = [note for card in cards if card.effective for note in card.effective.notes]
+    return [redact_text(note) for note in dict.fromkeys(notes)]
+
+
 def _weakened_by_label(card: Scorecard) -> str:
     main = card.effective.main_weakening if card.effective else None
     if main is None:
@@ -148,6 +154,7 @@ def render_fleet_console(report: FleetReport) -> str:
         notes = cards[0].effective.not_read if cards and cards[0].effective else []
         if notes:
             out.append("  Not read: " + "; ".join(notes))
+        out.extend(f"  Note: {note}" for note in _effective_notes(cards))
     else:
         out.append(f"  {'GRADE':<6} {'SCORE':<6} {'TYPE':<12} {'WEAKEST':<10} HARNESS")
         out.extend(
@@ -221,6 +228,7 @@ def to_fleet_dict(report: FleetReport) -> dict[str, Any]:
     }
     if report.effective:
         data["effective"] = True
+        data["notes"] = _effective_notes(report.cards)
     return data
 
 

@@ -58,6 +58,16 @@ class TestReviewRegressions(unittest.TestCase):
         self.assertEqual(config.hooks, [])
         self.assertFalse(config.has_event("PreToolUse"))
 
+    def test_hooks_enabled_false_is_no_claude_setting_and_leaves_hooks_on(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            hooks = {"PreToolUse": [{"matcher": "*", "hooks": [{"command": "guard.sh"}]}]}
+            (root / "settings.json").write_text(
+                json.dumps({"hooksEnabled": False, "hooks": hooks}), encoding="utf-8"
+            )
+            config = load_harness(root)
+        self.assertTrue(config.has_event("PreToolUse"))
+
     def test_async_pretool_hook_does_not_protect(self) -> None:
         config = make_codex_config(hooks=[HookEntry("PreToolUse", "", "guard.py", async_hook=True)])
         self.assertFalse(config.has_event("PreToolUse"))
