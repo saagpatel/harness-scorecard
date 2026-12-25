@@ -9,6 +9,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -202,6 +203,32 @@ class LoweringKeys(Sandbox):
         base = load_harness(self.claude).deny
         self.assertEqual(found.config.deny, [*base, "Read(/y)", *rules])
         self.assertEqual(found.applied[0].file, ".claude/settings.local.json")
+
+    def test_a_deny_rule_that_would_make_the_matcher_slow_is_refused_quickly(self):
+        started = time.monotonic()
+        for rule in ("Read(" + "[" * 300_000 + ")", "Read(" + "x" * 1001 + ")"):
+            self.write(SHARED, {"permissions": {"deny": [rule]}})
+            self.refused("permissions.deny", ".claude/settings.json")
+        self.assertLess(time.monotonic() - started, 5)
+
+    def test_zero_is_not_false_when_comparing_with_home(self):
+        self.settings(skillListingBudgetFraction=0.5)
+        self.write(SHARED, {"skillListingBudgetFraction": 0.5})
+        self.assertIn("skillListingBudgetFraction", self.load().config.raw_settings)
+        self.settings(worktree={"enabled": 0})
+        self.write(LOCAL, {"worktree": {"enabled": False}})
+        found = self.load()
+        self.assertNotIn("worktree", found.config.raw_settings)
+        self.assertIn("home value not counted", found.applied[-1].text)
+
+    def test_unreadable_home_and_very_deep_json_are_refusals_not_tracebacks(self):
+        self.write(LOCAL, "[" * 100_000)
+        self.refused(".claude/settings.local.json")
+        self.write(LOCAL, "{}")
+        self.claude.chmod(0)
+        self.addCleanup(self.claude.chmod, 0o755)
+        with self.assertRaises((HarnessInputError, FileNotFoundError)):
+            self.load()
 
     def test_skill_catalog_keys_follow_the_same_rule(self):
         self.write(SHARED, {"skillListingBudgetFraction": 1.0})
