@@ -69,7 +69,7 @@ def weakening_line(report: EffectiveReport) -> str:
     """One line naming the main weakening source, or saying there is none."""
     main = report.main_weakening
     if main is None:
-        return "no single source weakens this grade"
+        return "no single source explains the grade (removing any one alone does not raise it)"
     where = f"{redact_text(main.file)} {main.key}".rstrip()
     return f"{where}  (grade would be {main.grade_without.value} without it)"
 
@@ -90,7 +90,7 @@ def console_lines(report: EffectiveReport) -> list[str]:
         out.append(f"    {_KIND_TITLE[kind]} ({len(group)}):")
         out.extend(f"      {redact_text(e.value)}   <- {_where(e)}" for e in group)
     if report.only_if_trusted:
-        out.append("    Allow rules from the shared project file, only if the folder is trusted")
+        out.append("    Entries from the shared project file, only if the folder is trusted")
         out.append("    (never counted toward the grade):")
         out.extend(f"      {redact_text(e.value)}   <- {_where(e)}" for e in report.only_if_trusted)
     if report.ignored:
@@ -116,7 +116,10 @@ def html_section(data: dict[str, Any]) -> str:
             f" (grade would be {_esc(main['grade_without'])} without it)</p>"
         )
     else:
-        weak = "<p><strong>Weakened by</strong> no single source</p>"
+        weak = (
+            "<p><strong>Weakened by</strong> no single source "
+            "(removing any one alone does not raise the grade)</p>"
+        )
     rows = "".join(
         f"<tr><td>{_esc(e['kind'])}</td><td>{_esc(e['value'])}</td>"
         f"<td>{_esc(e['file'])}</td><td>{_esc(e['key'])}</td></tr>"
