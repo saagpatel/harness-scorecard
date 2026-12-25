@@ -6,6 +6,7 @@ import json
 import math
 from typing import Any, NoReturn
 
+from harness_scorecard import effective_render
 from harness_scorecard.checks import DIMENSIONS
 from harness_scorecard.failure_modes import FAILURE_MODES
 from harness_scorecard.models import (
@@ -127,6 +128,9 @@ def render_console(card: Scorecard, *, explain: bool = False) -> str:
         out.append(f"  Unknown checks excluded from the grade: {unknown_count}.")
     out.append("")
 
+    if card.effective is not None:
+        out.extend(effective_render.console_lines(card.effective))
+
     if card.caveats:
         out.append("  Caveats (a low score below may be a static-analysis limit, not a gap):")
         out.extend(f"    * {redact_text(caveat)}" for caveat in card.caveats)
@@ -162,6 +166,13 @@ def render_console(card: Scorecard, *, explain: bool = False) -> str:
 
 def to_dict(card: Scorecard) -> dict[str, Any]:
     """A JSON-serializable, redacted view of the scorecard."""
+    data = _base_dict(card)
+    if card.effective is not None:
+        data["effective"] = effective_render.to_dict(card.effective)
+    return data
+
+
+def _base_dict(card: Scorecard) -> dict[str, Any]:
     return {
         "rubric_version": card.rubric_version,
         "harness_path": redact_text(card.harness_path),

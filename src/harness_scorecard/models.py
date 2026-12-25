@@ -141,6 +141,47 @@ class DimensionResult:
     checks: list[CheckResult]
 
 
+@dataclass(frozen=True, slots=True)
+class SourceEntry:
+    """One rule, hook, mode or note in an effective report, with the file and key it came from."""
+
+    kind: str  # deny, allow, hard_deny, hook, mode, hooks_off, trusted_only, ignored
+    value: str
+    scope: str  # user, shared or local
+    file: str
+    key: str
+
+
+@dataclass(frozen=True, slots=True)
+class Weakening:
+    """A source whose removal would raise the grade, and what the grade would become."""
+
+    scope: str
+    file: str
+    key: str  # empty when only the whole file explains the drop
+    grade_without: Grade
+    score_without: float
+
+
+@dataclass(slots=True)
+class EffectiveReport:
+    """What ``--effective`` adds to a scorecard: the sources behind every entry."""
+
+    claude_code_version: str
+    project: str
+    sources_read: list[SourceEntry] = field(default_factory=list)
+    entries: list[SourceEntry] = field(default_factory=list)
+    only_if_trusted: list[SourceEntry] = field(default_factory=list)
+    ignored: list[SourceEntry] = field(default_factory=list)
+    not_read: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+    weakening: list[Weakening] = field(default_factory=list)  # worst first
+
+    @property
+    def main_weakening(self) -> Weakening | None:
+        return self.weakening[0] if self.weakening else None
+
+
 @dataclass(slots=True)
 class Scorecard:
     """The full graded report for one harness."""
@@ -158,3 +199,5 @@ class Scorecard:
     # Transparency notes from applying an operator policy file (stale/unnecessary waivers,
     # unknown dispatcher credits). See harness_scorecard.policy.
     policy_notes: list[str] = field(default_factory=list)
+    # Set only by ``--effective``; ``None`` leaves every output exactly as before.
+    effective: EffectiveReport | None = None

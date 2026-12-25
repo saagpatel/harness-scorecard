@@ -109,6 +109,8 @@ class EffectiveHarness:
     ignored: list[Ignored] = field(default_factory=list)
     only_if_trusted: list[TrustedOnly] = field(default_factory=list)
     sources_read: list[Origin] = field(default_factory=list)
+    # Keys each source file sets, as ``a`` or ``permissions.a``, for one-key-at-a-time regrading.
+    source_keys: dict[str, list[str]] = field(default_factory=dict)
     not_read: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
 
@@ -157,6 +159,16 @@ def _display(path: Path, project: Path, home: Path, default_home: Path) -> str:
         return path.relative_to(project).as_posix()
     except ValueError:
         return os.path.relpath(path, project).replace(os.sep, "/")
+
+
+def _leaf_keys(data: dict[str, Any]) -> list[str]:
+    keys: list[str] = []
+    for key, value in data.items():
+        if key in ("permissions", "autoMode") and isinstance(value, dict):
+            keys.extend(f"{key}.{inner}" for inner in value)
+        else:
+            keys.append(key)
+    return keys
 
 
 def _drop(data: dict[str, Any], keys: Collection[str]) -> dict[str, Any]:
@@ -386,6 +398,7 @@ def load_effective(
         ignored=built.ignored,
         only_if_trusted=built.only_if_trusted,
         sources_read=read,
+        source_keys={layer.file: _leaf_keys(layer.data) for layer in layers},
         not_read=[*NOT_READ, *extra_not_read],
         notes=list(dict.fromkeys(built.notes)),
     )

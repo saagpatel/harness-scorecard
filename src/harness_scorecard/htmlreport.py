@@ -10,6 +10,7 @@ from __future__ import annotations
 import html
 from typing import Any
 
+from harness_scorecard import effective_render
 from harness_scorecard.models import Scorecard
 from harness_scorecard.report import to_dict
 
@@ -108,6 +109,8 @@ def render_html(card: Scorecard) -> str:
         items = "".join(f"<li>{_esc(note)}</li>" for note in data["policy_notes"])
         policy = f'<div class="policy"><h3>Policy notes</h3><ul>{items}</ul></div>'
 
+    effective = effective_render.html_section(data["effective"]) if "effective" in data else ""
+
     pending = ", ".join(_esc(d) for d in data["pending_dimensions"])
     pending_html = (
         f'<p class="pending">Pending dimensions (specced, not yet scored): {pending}</p>'
@@ -178,7 +181,7 @@ def render_html(card: Scorecard) -> str:
           scored {data["dimensions_scored"]} of {data["dimensions_total"]} dimensions</div>
       </div>
     </header>
-    {caveats}
+    {effective}{caveats}
     {policy}
     {gates}
     {dimensions}
