@@ -86,14 +86,17 @@ def _check_project(project: Path, home: Path, claude: Path) -> None:
     if not project.is_dir():
         msg = f"Project folder not found: {project}"
         raise FileNotFoundError(msg)
-    if any(_same(p, claude) for p in (project, *project.parents)):
-        msg = f"{project} is, or is inside, the settings folder {claude}; scan a project."
+    if project.samefile(home):
+        msg = f"{project} is the home folder; scan one project folder inside it."
+        raise HarnessInputError(msg)
+    folders = (claude, home / ".claude")  # the --home folder and the real one
+    if any(_same(p, c) for p in (project, *project.parents) for c in folders) or any(
+        _same(project / ".claude", c) for c in folders
+    ):
+        msg = f"{project} is, holds, or is inside a settings folder; scan a project."
         raise HarnessInputError(msg)
     if project.name == ".claude":
         msg = f"{project} is a .claude folder; scan the project that holds it."
-        raise HarnessInputError(msg)
-    if project.samefile(home):
-        msg = f"{project} is the home folder; scan one project folder inside it."
         raise HarnessInputError(msg)
     git = project / ".git"
     if os.path.lexists(git):
@@ -220,15 +223,23 @@ def _wrong_types(data: dict[str, Any]) -> list[str]:
     return [key for key, good in ok.items() if not good]
 
 
+_SWITCH_OFF = {"disableAllHooks": True, "hooksEnabled": False}  # the values that stop hooks
+
+
 def _without(data: dict[str, Any], key: str) -> dict[str, Any]:
-    """``data`` minus one applied key (``env.NAME``, ``permissions.X`` or a top-level key)."""
+    """``data`` minus one applied key; ``data`` itself when the key is not there.
+
+    A hook switch with a harmless value (``hooksEnabled: true``) is left in place.
+    """
     head, _, tail = key.partition(".")
+    section = data.get(head)
     if head in ("env", "permissions") and tail:
-        kept = {k: v for k, v in data.get(head, {}).items() if head != "env" or _name(k) != tail}
-        return {
-            **data,
-            head: kept if head == "env" else {k: v for k, v in kept.items() if k != tail},
-        }
+        if not isinstance(section, dict):
+            return data
+        kept = {k: v for k, v in section.items() if (_name(k) if head == "env" else k) != tail}
+        return data if len(kept) == len(section) else {**data, head: kept}
+    if key in _SWITCH_OFF and section is not _SWITCH_OFF[key]:
+        return data
     return {k: v for k, v in data.items() if k != key}
 
 
@@ -268,7 +279,7 @@ def _load(
     try:
         base = load_harness(home_dir)
     except HarnessInputError:
-        problem = "not valid JSON, or not an object"
+        problem = "unreadable or not valid JSON"
     except RecursionError:
         problem = "nested too deeply"
     else:

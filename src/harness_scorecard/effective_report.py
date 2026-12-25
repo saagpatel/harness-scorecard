@@ -35,14 +35,9 @@ if TYPE_CHECKING:
 
 _HOOK_KEYS = ("disableAllHooks", "hooksEnabled")
 NOT_READ = (
-    "organization (managed) settings",
-    "command-line --settings",
-    "plugins and their hooks",
-    "environment variables",
-    "whether the project folder is trusted",
-    "whether settings.local.json is tracked by git",
-    "keys the checks do not read",
-    "the project's own rules, agents, skills and CLAUDE.md",
+    "organization (managed) settings; command-line --settings; plugins and their hooks",
+    "environment variables; whether the project folder is trusted; git tracking of the local file",
+    "keys the checks do not read; the project's own rules, agents, skills and CLAUDE.md",
     "the known limits of the ordinary scan apply to the home result",
 )
 
@@ -84,9 +79,10 @@ def find_weakening(
             hooks = change.key in _HOOK_KEYS
             groups[change.key] = _HOOK_KEYS if hooks else (change.key,)
     for keys in dict.fromkeys(groups.values()):  # the two hook switches are one candidate
-        # Leave the key out of both files; the report names every file and key removed.
-        without = {(file, key) for file in (SHARED, LOCAL) for key in keys}
-        left = load_effective(eff.project, home=home, without=without)
+        # The applied entry comes first, then the same keys in the other file, in a fixed order.
+        first = [(c.file, c.key) for c in eff.applied if c.key in keys][:1]
+        rest = [(file, key) for file in (LOCAL, SHARED) for key in keys]
+        left = load_effective(eff.project, home=home, without=list(dict.fromkeys([*first, *rest])))
         card = _score(left.config, policy, credit_detected=credit_detected, hooks_off=_off(left))
         if _rank(card) > _rank(base) and left.removed:
             where = Weakening(tuple(left.removed), card.grade, card.overall_score)

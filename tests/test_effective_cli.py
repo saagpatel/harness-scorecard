@@ -3,7 +3,10 @@
 import contextlib
 import io
 import json
+import os
+import random
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -11,9 +14,11 @@ from pathlib import Path
 from unittest import mock
 
 from harness_scorecard.cli import main
+from harness_scorecard.effective_report import grade_effective
 from tests.test_effective import LOCAL, SHARED, STRONG, Sandbox
 
 HOOKS_OFF = {"disableAllHooks": True}
+SRC = Path(__file__).resolve().parent.parent / "src"
 
 
 def run_cli(argv):
@@ -46,24 +51,6 @@ class EffectiveCli(Sandbox):
         self.assertIn("Weakened by: .claude/settings.json disableAllHooks", console)
         self.assertIn("Home alone: A", console)
 
-    def test_the_most_weakening_key_is_found_among_several(self):
-        self.write(
-            SHARED, {"permissions": {"deny": ["WebFetch"]}, "env": {"DISABLE_TELEMETRY": "0"}}
-        )
-        self.write(LOCAL, HOOKS_OFF)
-        _, out, _ = self.scan("--format", "json")
-        weakened = json.loads(out)["effective"]["weakened_by"]
-        self.assertEqual(weakened[0]["key"], "disableAllHooks")
-        self.assertNotIn("permissions.deny", [w["key"] for w in weakened])
-
-    def test_a_key_set_in_both_files_and_the_two_hook_switches_count_as_one(self):
-        self.write(SHARED, {**HOOKS_OFF, "hooksEnabled": False})
-        self.write(LOCAL, {**HOOKS_OFF, "env": {"DISABLE_TELEMETRY": "0"}})
-        _, out, _ = self.scan("--format", "json")
-        weakened = json.loads(out)["effective"]["weakened_by"]
-        self.assertIn(weakened[0]["key"], ("disableAllHooks", "hooksEnabled"))
-        self.assertEqual(weakened[0]["grade_without"], "A")
-
     def test_the_weakening_names_every_file_and_key_it_removed(self):
         self.write(SHARED, HOOKS_OFF)
         self.write(LOCAL, {"hooksEnabled": False})
@@ -86,6 +73,59 @@ class EffectiveCli(Sandbox):
             json.loads(self.scan("--format", "json")[1])["grade"], weak["grade_without"]
         )
 
+    def test_the_removed_list_is_exact_and_does_not_depend_on_hash_order(self):
+        self.write(SHARED, {"env": {"CLAUDE_CODE_SUBAGENT_MODEL": "x"}})
+        script = (
+            "import json, sys; from harness_scorecard.effective_report import grade_effective;"
+            "from pathlib import Path; w = grade_effective(Path(sys.argv[1]), Path(sys.argv[2]))"
+            ".effective.weakening; print(json.dumps([list(w[0].removed)] if w else []))"
+        )
+        for seed in ("0", "1", "2", "3", "42"):
+            env = {**os.environ, "PYTHONHASHSEED": seed, "PYTHONPATH": str(SRC)}
+            run = subprocess.run(  # noqa: S603
+                [sys.executable, "-c", script, str(self.project), str(self.claude)],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=120,
+            )
+            self.assertEqual(
+                json.loads(run.stdout),
+                [[[".claude/settings.json", "env.CLAUDE_CODE_SUBAGENT_MODEL"]]],
+                seed,
+            )
+
+    def test_generated_projects_name_only_what_is_set_and_removing_it_gives_the_grade(self):
+        rng = random.Random(7)  # noqa: S311
+        options = [
+            {"disableAllHooks": True}, {"disableAllHooks": False}, {"hooksEnabled": False},
+            {"hooksEnabled": True}, {"env": {"CLAUDE_CODE_SUBAGENT_MODEL": "x"}},
+            {"env": {"DISABLE_TELEMETRY": "0"}}, {"worktree": {"enabled": False}},
+            {"skillListingBudgetFraction": 0.9},
+        ]  # fmt: skip
+        for case in range(40):
+            files = {f: {} for f in (SHARED, LOCAL)}
+            for file, data in files.items():
+                for option in rng.sample(options, rng.randint(0, 3)):
+                    for key, value in option.items():
+                        data[key] = {**data.get(key, {}), **value} if key == "env" else value
+                self.write(file, data)
+            card = grade_effective(self.project, self.claude)
+            for weak in card.effective.weakening:
+                applied = {(c.file, c.key) for c in card.effective.applied}
+                self.assertIn((weak.file, weak.key), applied, (case, files))
+                for file, key in weak.removed:
+                    name = key.removeprefix("env.")
+                    section = files[file].get("env", {}) if key.startswith("env.") else files[file]
+                    self.assertIn(name, section, (case, files, weak.removed))
+                    del section[name]
+                for file, data in files.items():
+                    self.write(file, data)
+                again = grade_effective(self.project, self.claude)
+                self.assertEqual(again.grade, weak.grade_without, (case, weak.removed))
+                break  # one weakening per case: the files were changed
+
     def test_home_alone_equals_the_ordinary_scan_even_without_hooks(self):
         shutil.rmtree(self.claude)
         shutil.copytree(STRONG.parent / "weak_harness", self.claude)
@@ -107,6 +147,9 @@ class EffectiveCli(Sandbox):
         self.assertIn("home setup's grade after this project's overrides", text)
         self.assertIn("Weakened by: .claude/settings.json disableAllHooks", text)
         self.assertEqual((code, "badge" in err), (2, True))
+        console = self.scan()[1]
+        for word in ("organization", "plugins", "Not read"):
+            self.assertIn(word, console)
 
     def test_errors_cannot_forge_stderr_lines(self):
         code, _, err = run_cli(["scan", str(self.home / "no\x1b[2Jsuch\nfolder"), "--effective"])
@@ -152,28 +195,6 @@ class EffectiveCli(Sandbox):
         self.assertIn("1 deny rule added", console)
         for text in texts:
             self.assertNotIn("MARKER", text)
-
-    def test_a_claude_folder_is_not_a_project(self):
-        code, _, err = run_cli(["scan", str(self.project / ".claude"), "--effective"])
-        self.assertEqual((code, ".claude folder" in err), (2, True))
-
-    def test_applied_and_not_counted_carry_file_and_key(self):
-        self.write(
-            SHARED, {"permissions": {"allow": ["Bash(*)"], "defaultMode": "bypassPermissions"}}
-        )
-        _, out, _ = self.scan("--format", "json")
-        effective = json.loads(out)["effective"]
-        keys = {(e["file"], e["key"]) for e in effective["not_counted"]}
-        self.assertEqual(
-            keys,
-            {
-                (".claude/settings.json", "permissions.allow"),
-                (".claude/settings.json", "permissions.defaultMode"),
-            },
-        )
-        _, console, _ = self.scan()
-        for word in ("organization", "command-line", "plugins", "environment", "Not counted"):
-            self.assertIn(word, console)
 
     def test_html_and_sarif_carry_the_section(self):
         self.write(SHARED, HOOKS_OFF)

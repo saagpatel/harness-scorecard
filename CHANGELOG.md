@@ -7,11 +7,9 @@ All notable changes to Harness Scorecard are documented here. The format follows
 ## [Unreleased]
 
 ### Added
-- `scan PROJECT --effective` (with `--home DIR`) grades your home setup after this project's
-  overrides: a project that turns hooks off, adds deny rules, or sets an env value, `worktree` or
-  skill-catalog key that differs from home. The report names every applied change with file and
-  key, the most weakening one, what was not counted, and what was not read. Output without the
-  option is unchanged.
+- `scan PROJECT --effective` (with `--home DIR`) grades your home setup after a project's
+  overrides (hooks off, deny rules, a differing env, `worktree` or skill-catalog value) and names
+  each applied change, the most weakening one, what was not counted and what was not read.
 
 ## [1.14.0] - 2026-12-24
 
