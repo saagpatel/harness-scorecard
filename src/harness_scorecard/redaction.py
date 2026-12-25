@@ -32,7 +32,7 @@ def redact_path(path: str) -> str:
     """Collapse the user's home directory to ``~`` so absolute paths don't identify them.
 
     Requires a path separator after the home prefix so a sibling user whose name shares a
-    prefix (``/Users/doppelganger`` vs home ``/Users/d``) is left untouched, not mangled.
+    prefix (``/Users/alexandra`` vs home ``/Users/alex``) is left untouched, not mangled.
     """
     if _HOME and (path == _HOME or path.startswith(_HOME + os.sep)):
         return "~" + path[len(_HOME) :]
@@ -43,8 +43,8 @@ def _redact_home(text: str) -> str:
     """Collapse the home dir to ``~`` wherever it appears in free text, not just as a prefix.
 
     The negative lookahead ``(?![\\w.-])`` requires the next character after the home prefix to
-    be a path separator or boundary, so a sibling user (``/Users/doppelganger`` vs home
-    ``/Users/d``) is left untouched. ``_HOME`` is read at call time so tests can monkeypatch it.
+    be a path separator or boundary, so a sibling user (``/Users/alexandra`` vs home
+    ``/Users/alex``) is left untouched. ``_HOME`` is read at call time so tests can monkeypatch it.
     """
     if not _HOME:
         return text

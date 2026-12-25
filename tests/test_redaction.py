@@ -9,20 +9,20 @@ from harness_scorecard.redaction import redact_path, redact_text
 class TestRedactPath(unittest.TestCase):
     def setUp(self):
         self._orig_home = redaction._HOME
-        redaction._HOME = "/Users/d"
+        redaction._HOME = "/Users/alex"
 
     def tearDown(self):
         redaction._HOME = self._orig_home
 
     def test_home_collapses_to_tilde(self):
-        self.assertEqual(redact_path("/Users/d/.claude"), "~/.claude")
+        self.assertEqual(redact_path("/Users/alex/.claude"), "~/.claude")
 
     def test_exact_home_collapses(self):
-        self.assertEqual(redact_path("/Users/d"), "~")
+        self.assertEqual(redact_path("/Users/alex"), "~")
 
     def test_sibling_user_with_shared_prefix_is_untouched(self):
-        # F6: /Users/doppelganger starts with /Users/d but must NOT become ~oppelganger.
-        self.assertEqual(redact_path("/Users/doppelganger/.claude"), "/Users/doppelganger/.claude")
+        # F6: /Users/alexandra starts with /Users/alex but must NOT become ~andra.
+        self.assertEqual(redact_path("/Users/alexandra/.claude"), "/Users/alexandra/.claude")
 
 
 class TestRedactText(unittest.TestCase):
@@ -64,19 +64,19 @@ class TestRedactText(unittest.TestCase):
 class TestRedactTextHomePaths(unittest.TestCase):
     def setUp(self):
         self._orig_home = redaction._HOME
-        redaction._HOME = "/Users/d"
+        redaction._HOME = "/Users/alex"
 
     def tearDown(self):
         redaction._HOME = self._orig_home
 
     def test_embedded_home_path_is_collapsed(self):
         # A home path mid-sentence (not the whole string) must still be scrubbed.
-        out = redact_text("config lives under /Users/d/.claude/settings.json today")
+        out = redact_text("config lives under /Users/alex/.claude/settings.json today")
         self.assertEqual(out, "config lives under ~/.claude/settings.json today")
 
     def test_embedded_sibling_user_is_preserved(self):
-        out = redact_text("see /Users/doppelganger/.claude for the other config")
-        self.assertEqual(out, "see /Users/doppelganger/.claude for the other config")
+        out = redact_text("see /Users/alexandra/.claude for the other config")
+        self.assertEqual(out, "see /Users/alexandra/.claude for the other config")
 
 
 if __name__ == "__main__":
