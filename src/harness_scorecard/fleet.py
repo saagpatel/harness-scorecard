@@ -14,6 +14,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from harness_scorecard.effective_render import clean
 from harness_scorecard.models import Grade, grade_rank
 from harness_scorecard.redaction import redact_text
 
@@ -38,7 +39,7 @@ class FleetReport:
 
     cards: list[Scorecard]
     errors: list[FleetError] = field(default_factory=list)
-    # Set by ``fleet --effective``: projects graded on their combined settings, ranked worst first.
+    # Set by ``fleet --effective``: home setup after each project, worst first.
     effective: bool = False
 
 
@@ -100,7 +101,7 @@ def _weakened_by_label(card: Scorecard) -> str:
     main = card.effective.main_weakening if card.effective else None
     if main is None:
         return "-"
-    return redact_text(f"{main.file} {main.key}".rstrip())
+    return clean(f"{main.file} {main.key}".rstrip())
 
 
 def _weakest_label(card: Scorecard) -> str:
@@ -143,7 +144,7 @@ def render_fleet_console(report: FleetReport) -> str:
             for card in cards
         )
         out.append("")
-        out.append("  Worst first. Settings combined: home, shared project, project local.")
+        out.append("  Worst first. Your home setup's grade after each project's overrides.")
         notes = cards[0].effective.not_read if cards and cards[0].effective else []
         out.append("  Not read: " + "; ".join(notes))
     else:
@@ -182,8 +183,8 @@ def _harness_summary(card: Scorecard) -> dict[str, Any]:
         main = card.effective.main_weakening
         summary["weakened_by"] = (
             {
-                "file": redact_text(main.file),
-                "key": main.key,
+                "file": clean(main.file),
+                "key": clean(main.key),
                 "grade_without": main.grade_without.value,
             }
             if main

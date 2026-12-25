@@ -183,7 +183,8 @@ def _build_parser() -> argparse.ArgumentParser:
     fleet.add_argument(
         "paths",
         nargs="+",
-        help="Harness directories to grade (globs welcome, e.g. ~/.claude ~/Projects/*/.claude).",
+        help="Harness directories to grade (globs welcome, e.g. ~/.claude ~/Projects/*/.claude); "
+        "with --effective, project folders such as ~/Projects/*/.",
     )
     fleet.add_argument(
         "--type",
@@ -201,9 +202,9 @@ def _build_parser() -> argparse.ArgumentParser:
     fleet.add_argument(
         "--effective",
         action="store_true",
-        help="Treat each path as one project folder and grade its combined settings (home, shared "
-        "project, project local). Ranks worst first and names the file and key that weaken each "
-        "project most. A folder the loader refuses is listed with its reason, not graded.",
+        help="Treat each path as one project folder and grade your home setup after its "
+        "overrides. Ranks worst first and names the file and key that weaken each project most. "
+        "A folder the loader refuses is listed with its reason, not graded.",
     )
     fleet.add_argument(
         "--home",
@@ -428,7 +429,7 @@ def _run_diff(args: argparse.Namespace) -> int:
 
 
 def _run_fleet(args: argparse.Namespace) -> int:
-    if args.home and not args.effective:
+    if args.home is not None and not args.effective:
         print("error: --home is only used with --effective", file=sys.stderr)
         return 2
     if args.effective and args.harness_type not in ("auto", "claude-code"):
@@ -436,17 +437,17 @@ def _run_fleet(args: argparse.Namespace) -> int:
         return 2
     cards: list[Scorecard] = []
     errors: list[FleetError] = []
-    home = Path(args.home).expanduser() if args.home else None
     for raw_path in args.paths:
         path = Path(raw_path).expanduser()
         try:
             if args.effective:
+                home = Path(args.home).expanduser() if args.home is not None else None
                 policy = _resolve_policy(home or Path.home() / ".claude", None)
                 cards.append(grade_effective(path, home, policy))
             else:
                 config, checks = select_adapter(path, args.harness_type)
                 cards.append(score_harness(config, checks, _resolve_policy(path, None)))
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, RuntimeError) as exc:
             errors.append(FleetError(path=str(path), message=str(exc)))
 
     if args.effective:
