@@ -18,7 +18,9 @@ All notable changes to Harness Scorecard are documented here. The format follows
   first. Project `bypassPermissions` and `auto` modes are shown as ignored; shared-project
   allow rules are shown as "only if trusted" and never raise the grade. Sources not read
   (organization settings, command-line settings, plugins, environment, folder trust) are named.
-  A true and a false `disableAllHooks` in different files are not resolved: hooks count as off.
+  `disableAllHooks` in the local file decides; a user `true` against a shared `false` is not
+  resolved (the docs and a live check disagree), so hooks count as off. Anything Claude Code would
+  ignore or hold back, or a value of the wrong type, never raises the grade.
   Output without the option is byte-identical to 1.14.0. Rubric version is unchanged (1.9.0).
 
 ## [1.14.0] - 2026-12-24

@@ -226,22 +226,32 @@ harness-scorecard fleet ~/Projects/* --effective             # worst project fir
 - The report names the file and key that weaken the grade most. It finds them by removing one
   source at a time and grading again. A strong home setup alone is an A; one project line that
   turns hooks off is an F, and the report says which line.
-- Deny rules and hooks from all files combine. For single-value keys the order is project
-  local, then shared project, then user ([Claude Code settings
-  precedence](https://code.claude.com/docs/en/settings.md#settings-precedence)).
+- List keys combine across files: deny, allow, ask, `additionalDirectories` and hooks. A hook
+  named in several files runs once and is listed once per file. For single-value keys the
+  order is project local, then shared project, then user ([Claude Code settings
+  precedence](https://code.claude.com/docs/en/settings.md#settings-precedence)). A value of
+  the wrong type, or a mode Claude Code does not know, earns nothing.
 - `permissions.defaultMode` of `bypassPermissions` or `auto` in a project file is listed as
   ignored, because Claude Code does not apply it from there.
-- Allow rules from the shared project file are listed as "only if trusted" and never count
-  toward the grade ([workspace
+- Allow rules, `additionalDirectories` and `env` values from the shared project file are listed
+  as "only if trusted" and never count toward the grade ([workspace
   trust](https://code.claude.com/docs/en/permissions.md#project-allow-rules-and-workspace-trust)).
+  `autoMode` is read only from user settings; from a project file it is listed as ignored.
 - The local file is read from the git repository root, or the main checkout's root inside a
-  worktree, as Claude Code does. The shared file is the one in the folder you pass.
+  worktree, as Claude Code does. The shared file is the one in the folder you pass. In the
+  home folder, or outside a repository, the local file stays in that folder. A leftover local
+  file in the folder you pass, which older Claude Code versions wrote, is still read by Claude
+  Code. Here it counts only where it weakens the setup (allow rules, hooks off) and never earns
+  credit.
 - Not read, and named in every report: organization (managed) settings, command-line
   `--settings`, plugins and their hooks, environment variables, and whether the folder is
   trusted. The rules were checked against Claude Code 2.1.357.
-- If `disableAllHooks` is true in one file and false in another, the report does not pick a
-  winner: the hooks page and a live check disagreed on 2.1.357, so hooks count as off and a
-  note says so.
+- `disableAllHooks`: when the local file sets it, that value decides (the hooks page and a live
+  check agree). Otherwise the hooks page says shared beats user, but a live check on 2.1.357
+  saw a user `true` beat a shared `false`. In that one case hooks count as off and a note says
+  so. A value that is not true or false counts as off.
+- If no single file explains the grade, for example two files both turn hooks off, the report
+  says so instead of naming one.
 
 Without `--effective`, output is unchanged. `--effective` grades Claude Code settings only;
 the rules inventory, agents and skills still come from the home folder.
