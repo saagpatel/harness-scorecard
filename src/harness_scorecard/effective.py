@@ -41,6 +41,7 @@ if TYPE_CHECKING:
 
 SHARED, LOCAL = ".claude/settings.json", ".claude/settings.local.json"
 MAX_BYTES = 1_000_000
+MAX_RULE, MAX_BRACKETS = 1000, 16
 PENALTY_ENV = "CLAUDE_CODE_SUBAGENT_MODEL"
 _MODES = ("default", "manual", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions")
 CLAUDE_CODE_VERSION = "2.1.357"
@@ -132,6 +133,16 @@ def _refuse(token: str) -> None:
     raise ValueError(token)  # NaN and Infinity are not JSON
 
 
+def _rule_ok(rule: object) -> bool:
+    """A deny rule is bounded: the ordinary matcher is quadratic in the number of ``[``."""
+    return isinstance(rule, str) and 0 < len(rule) <= MAX_RULE and rule.count("[") <= MAX_BRACKETS
+
+
+def _json(value: object) -> str:
+    """Compare as JSON text, so ``0`` is not ``False`` and ``1`` is not ``True``."""
+    return json.dumps(value, sort_keys=True)
+
+
 def _is_number(value: object, *, whole: bool = False) -> bool:
     """A JSON number (an integer when ``whole``); a boolean is not a number."""
     return isinstance(value, int if whole else int | float) and not isinstance(value, bool)
@@ -144,7 +155,7 @@ def _wrong_types(data: dict[str, Any]) -> list[str]:
         return ["permissions"]
     deny, env, tree = perms.get("deny", []), data.get("env", {}), data.get("worktree", {"x": 1})
     ok = {
-        "permissions.deny": isinstance(deny, list) and all(isinstance(r, str) and r for r in deny),
+        "permissions.deny": isinstance(deny, list) and all(_rule_ok(r) for r in deny),
         "permissions.defaultMode": perms.get("defaultMode", "default") in _MODES,
         "env": isinstance(env, dict)
         and all(isinstance(v, str | int | float) for v in env.values()),
@@ -177,22 +188,28 @@ def load_effective(
 
     ``home`` is the user's Claude folder (default ``~/.claude``). ``without`` leaves out project
     keys, ``(file, key)`` as in ``applied``, for what-if grading. Raises ``FileNotFoundError``
-    when the project or the home settings are missing, :class:`HarnessInputError` otherwise.
+    when the project or the home settings are missing, :class:`HarnessInputError` otherwise
+    (any other failure to read the folders or files is turned into one).
     """
+    try:
+        return _load(project, home, without)
+    except (FileNotFoundError, HarnessInputError):
+        raise
+    except (OSError, RecursionError, RuntimeError, ValueError) as exc:
+        msg = f"Cannot read the settings: {exc}"
+        raise HarnessInputError(msg) from exc
+
+
+def _load(
+    project: Path | str, home: Path | str | None, without: Collection[tuple[str, str]]
+) -> EffectiveHarness:
     if sys.platform == "win32":
         msg = "--effective is not supported on Windows yet."
         raise HarnessInputError(msg)
     user_home = Path.home()
-    home_dir = Path(home) if home is not None else user_home / ".claude"
-    try:
-        project = Path(project).expanduser().resolve(strict=True)
-        _check_project(project, user_home.resolve())
-        home_dir = home_dir.expanduser()
-    except (OSError, RuntimeError, ValueError) as exc:
-        if isinstance(exc, FileNotFoundError | HarnessInputError):
-            raise
-        msg = f"Cannot resolve the folders: {exc}"
-        raise HarnessInputError(msg) from exc
+    home_dir = (Path(home) if home is not None else user_home / ".claude").expanduser()
+    project = Path(project).expanduser().resolve(strict=True)
+    _check_project(project, user_home.resolve())
     base = load_harness(home_dir)
     files = {SHARED: _read(project, "settings.json"), LOCAL: _read(project, "settings.local.json")}
     for file, data in files.items():
@@ -226,9 +243,9 @@ def _hooks(
     ]
     if base.raw_settings.get("disableAllHooks") is True and project[:1] == [False]:
         out.notes.append(
-            "A project sets disableAllHooks false while hooks are off. The hooks page says the "
-            f"project wins; a live check on Claude Code {CLAUDE_CODE_VERSION} saw the user "
-            "setting win. Hooks stay off."
+            "A project sets disableAllHooks false while home turns hooks off. The hooks page "
+            f"says the project wins; a live check on Claude Code {CLAUDE_CODE_VERSION} saw the "
+            "user setting win. Hooks stay off."
         )
     return hooks
 
@@ -290,14 +307,18 @@ def _env_and_worktree(
             )
         elif out.config.env[name] != text:
             del env[name]
-            out.applied.append(Change(file, f"env.{name}", "differs from home: credit removed"))
+            out.applied.append(
+                Change(file, f"env.{name}", "differs from home: home value not counted")
+            )
     for key in _RAW_KEYS:
         for file in (LOCAL, SHARED):
             if key in files[file]:  # the highest file that sets it decides
                 if key not in raw:
                     out.not_counted.append(Change(file, key, "a project value is not counted"))
-                elif raw[key] != files[file][key]:
+                elif _json(raw[key]) != _json(files[file][key]):
                     del raw[key]
-                    out.applied.append(Change(file, key, "differs from home: credit removed"))
+                    out.applied.append(
+                        Change(file, key, "differs from home: home value not counted")
+                    )
                 break
     out.config = replace(out.config, env=env)
