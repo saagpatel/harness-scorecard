@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 from harness_scorecard.redaction import redact_text
 
 if TYPE_CHECKING:
-    from harness_scorecard.models import EffectiveReport, SourceEntry
+    from harness_scorecard.models import EffectiveReport, SourceEntry, Weakening
 
 CLAIM = "your home setup's grade after this project's overrides"
 
@@ -42,6 +42,7 @@ def to_dict(report: EffectiveReport) -> dict[str, Any]:
             {
                 "file": clean(w.file),
                 "key": clean(w.key),
+                "removed": [{"file": clean(f), "key": clean(k)} for f, k in w.removed],
                 "grade_without": w.grade_without.value,
                 "score_without": round(w.score_without, 4),
             }
@@ -50,13 +51,17 @@ def to_dict(report: EffectiveReport) -> dict[str, Any]:
     }
 
 
+def where_removed(weakening: Weakening) -> str:
+    """Every file and key the calculation removed, as ``file key, file key``."""
+    return ", ".join(f"{clean(f)} {clean(k)}" for f, k in weakening.removed)
+
+
 def weakening_line(report: EffectiveReport) -> str:
     """One line naming the main weakening change, or saying there is none."""
     main = report.main_weakening
     if main is None:
         return "no single project change found (removing any one alone does not raise the grade)"
-    where = f"{clean(main.file)} {clean(main.key)}"
-    return f"{where}  (grade would be {main.grade_without.value} without it)"
+    return f"{where_removed(main)}  (grade would be {main.grade_without.value} without them)"
 
 
 def console_lines(report: EffectiveReport, grade: str) -> list[str]:
@@ -87,12 +92,13 @@ def _esc(value: object) -> str:
 def html_section(data: dict[str, Any]) -> str:
     """HTML block built from :func:`to_dict`. Every value is escaped."""
     main = data["weakened_by"][0] if data["weakened_by"] else None
-    weak = (
-        f"{_esc(main['file'])} <code>{_esc(main['key'])}</code> "
-        f"(grade would be {_esc(main['grade_without'])} without it)"
-        if main
-        else "no single project change found"
-    )
+    if main:
+        named = ", ".join(
+            f"{_esc(r['file'])} <code>{_esc(r['key'])}</code>" for r in main["removed"]
+        )
+        weak = f"{named} (grade would be {_esc(main['grade_without'])} without them)"
+    else:
+        weak = "no single project change found"
 
     def rows(entries: list[dict[str, str]]) -> str:
         return "".join(

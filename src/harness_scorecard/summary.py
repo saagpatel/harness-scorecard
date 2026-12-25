@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from harness_scorecard import effective_render
 from harness_scorecard.checks import DIMENSIONS
 from harness_scorecard.failure_modes import FAILURE_MODES
 from harness_scorecard.models import Status
@@ -99,6 +100,13 @@ def render_github_summary(card: Scorecard) -> str:
         f"rubric `{card.rubric_version}`",
         "",
     ]
+
+    if card.effective is not None:
+        out.append(
+            f"> **{effective_render.CLAIM}.** Home alone: {card.effective.home_grade.value}."
+        )
+        out.append(f"> Weakened by: {effective_render.weakening_line(card.effective)}")
+        out.append("")
 
     if card.caveats:
         out.append("> **Note:** a low score may be a static-analysis limit, not a missing guard:")

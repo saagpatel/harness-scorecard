@@ -3,10 +3,12 @@
 import contextlib
 import io
 import json
+import shutil
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from harness_scorecard.cli import main
 from tests.test_effective import LOCAL, SHARED, STRONG, Sandbox
@@ -61,6 +63,68 @@ class EffectiveCli(Sandbox):
         weakened = json.loads(out)["effective"]["weakened_by"]
         self.assertIn(weakened[0]["key"], ("disableAllHooks", "hooksEnabled"))
         self.assertEqual(weakened[0]["grade_without"], "A")
+
+    def test_the_weakening_names_every_file_and_key_it_removed(self):
+        self.write(SHARED, HOOKS_OFF)
+        self.write(LOCAL, {"hooksEnabled": False})
+        _, out, _ = self.scan("--format", "json")
+        weak = json.loads(out)["effective"]["weakened_by"][0]
+        named = {(r["file"], r["key"]) for r in weak["removed"]}
+        self.assertEqual(
+            named,
+            {
+                (".claude/settings.json", "disableAllHooks"),
+                (".claude/settings.local.json", "hooksEnabled"),
+            },
+        )
+        _, console, _ = self.scan()
+        self.assertIn(".claude/settings.json disableAllHooks", console)
+        self.assertIn(".claude/settings.local.json hooksEnabled", console)
+        self.write(SHARED, {})
+        self.write(LOCAL, {})  # exactly what was named is removed
+        self.assertEqual(
+            json.loads(self.scan("--format", "json")[1])["grade"], weak["grade_without"]
+        )
+
+    def test_home_alone_equals_the_ordinary_scan_even_without_hooks(self):
+        shutil.rmtree(self.claude)
+        shutil.copytree(STRONG.parent / "weak_harness", self.claude)
+        _, plain, _ = run_cli(["scan", str(self.claude), "--format", "json"])
+        _, out, _ = self.scan("--format", "json")
+        effective = json.loads(out)["effective"]
+        self.assertEqual(
+            (effective["home_grade"], effective["home_score"]),
+            (json.loads(plain)["grade"], round(json.loads(plain)["overall_score"], 4)),
+        )
+
+    def test_summary_says_it_is_an_effective_grade_and_badge_is_refused(self):
+        self.write(SHARED, HOOKS_OFF)
+        with tempfile.TemporaryDirectory() as tmp:
+            summary = Path(tmp) / "s.md"
+            self.scan("--summary", str(summary))
+            text = summary.read_text(encoding="utf-8")
+            code, _, err = self.scan("--badge", str(Path(tmp) / "b.svg"))
+        self.assertIn("home setup's grade after this project's overrides", text)
+        self.assertIn("Weakened by: .claude/settings.json disableAllHooks", text)
+        self.assertEqual((code, "badge" in err), (2, True))
+
+    def test_errors_cannot_forge_stderr_lines(self):
+        code, _, err = run_cli(["scan", str(self.home / "no\x1b[2Jsuch\nfolder"), "--effective"])
+        self.assertEqual(code, 2)
+        self.assertEqual((err.count("\n"), "\x1b" in err), (1, False))
+
+    def test_effective_never_reaches_the_claims_renderers(self):
+        marker = "MARKER-pw-hunter2"
+        self.write(LOCAL, {"permissions": {"deny": [f"Bash(curl {marker})"]}})
+        with (
+            mock.patch("harness_scorecard.cli.render_claims_console") as console,
+            mock.patch("harness_scorecard.cli.render_claims_json") as as_json,
+        ):
+            self.scan()
+            self.scan("--format", "json")
+        self.assertFalse(console.called or as_json.called)
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            main(["claims", str(self.project), "--effective"])
 
     def test_project_text_cannot_forge_output_lines(self):
         self.write(SHARED, {"permissions": {"deny": ["x\n  Home alone: A\x1b[2J"]}})

@@ -21,6 +21,7 @@ from harness_scorecard.diff import diff_scorecards, render_diff_console, render_
 from harness_scorecard.discovery import HarnessConfig
 from harness_scorecard.discovery_codex import CodexConfig
 from harness_scorecard.dispatch import HARNESS_TYPES, select_adapter
+from harness_scorecard.effective_render import clean
 from harness_scorecard.effective_report import grade_effective
 from harness_scorecard.explain import (
     all_check_ids,
@@ -349,13 +350,19 @@ def _effective_card(args: argparse.Namespace) -> Scorecard | None:
             Path(args.path).expanduser(), home, policy, credit_detected=args.credit_detected
         )
     except (OSError, ValueError, RuntimeError) as exc:
-        print(f"error: {redact_text(str(exc))}", file=sys.stderr)
+        print(f"error: {clean(str(exc))}", file=sys.stderr)
         return None
 
 
 def _run_scan(args: argparse.Namespace) -> int:
     if args.home is not None and not args.effective:
         print("error: --home is only used with --effective", file=sys.stderr)
+        return 2
+    if args.effective and args.badge_out:
+        print(
+            "error: --badge cannot carry an effective grade; use --effective without it",
+            file=sys.stderr,
+        )
         return 2
     card = _effective_card(args) if args.effective else _plain_card(args)
     if card is None:
