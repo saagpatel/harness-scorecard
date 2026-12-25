@@ -6,12 +6,13 @@ outside any repository. Everything else is refused (exit 2) with file and key: a
 linked worktree, the home folder, two sources that are one file, bad JSON, a wrong type (null
 included) under a key the checks read, a file over 1 MB, a folder or FIFO in place of a file.
 
-Rules, read 2026-12-24 against Claude Code 2.1.357, https://code.claude.com/docs/en/ settings.md:
-precedence local, shared, user; lists join, any other key is won whole by the highest file;
-``defaultMode`` auto and bypassPermissions do nothing from project files; shared allow rules and
-``env`` wait for folder trust; ``autoMode`` is user-only. hooks.md: hooks join; ``disableAllHooks``
-follows precedence, but a live check on 2.1.357 saw a user ``true`` beat a shared ``false``, so a
-``true`` in shared or user turns hooks off unless local sets the switch. Read-only.
+Rules (Claude Code 2.1.357, https://code.claude.com/docs/en/ settings.md and hooks.md): local
+beats shared beats user; lists join, any other key is won whole by the highest file (``env`` merges
+per variable); project ``auto`` and ``bypassPermissions`` are ignored; shared allow rules and
+``env`` wait for folder trust; ``autoMode`` is user-only. ``disableAllHooks``: a live check saw a
+user ``true`` beat a shared ``false``, so a ``true`` in shared or user turns hooks off unless local
+sets the switch. ``hooksEnabled: false`` also turns hooks off, as in the existing loader.
+Read-only.
 """
 
 from __future__ import annotations
