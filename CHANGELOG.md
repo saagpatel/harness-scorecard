@@ -6,6 +6,17 @@ All notable changes to Harness Scorecard are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.14.0] - 2026-12-24
+
+**Why your grade may drop.** This release moves the rubric from 1.4.0 (what 1.13.1 shipped) to
+1.9.0. Several PASS conditions are stricter, so a harness that earned a letter before can earn
+a lower one now with no change on your side. Examples: a deny rule only counts when its path
+pattern covers the files; async or disabled hooks no longer count as blocking controls;
+protecting config writes needs Bash, Edit and Write coverage; unknown Codex sandbox values
+no longer imply protection; `approval_policy = "on-request"` earns PARTIAL. Some checks were
+removed, which can move Codex grades either way. If you gate CI with `--min-grade`, run a
+scan on the new version before you move to it, and use `diff` (it now warns when rubrics differ).
+
 ### Fixed
 
 - **HS-D1-01 parses tool-scoped deny rules and verifies path coverage.** Credential paths only
@@ -51,7 +62,7 @@ or package version were added or changed.
   reads the private `bridge-db` database, has a RUNTIME detectability class, or includes the
   `codex_routing_facts` monitor. Their JSON, SARIF, console, and HTML results are removed;
   Codex grades can rise or fall as the routing and prompt-cache checks leave scoring.
-  Rubric version is 1.8.0. Proposed package version: 1.14.0.
+  Rubric version was 1.8.0 at this point.
 
 ### Fixed
 
