@@ -1,26 +1,31 @@
 """Combine home, shared project and project local settings the way Claude Code does.
 
-Three files only: user ``<home>/settings.json``, shared ``<project>/.claude/settings.json`` and
-local ``<project>/.claude/settings.local.json``, for a project that is a repository root or sits
-outside any repository. Everything else is refused (exit 2) with file and key: a subfolder, a
-linked worktree, the home folder, two sources that are one file, bad JSON, a wrong type (null
-included) under a key the checks read, a file over 1 MB, a folder or FIFO in place of a file.
+Reads three files: user ``<home>/settings.json`` (may be a link), shared
+``<project>/.claude/settings.json`` and local ``<project>/.claude/settings.local.json``. The
+project is a repository root (a real ``.git`` folder) or a folder outside any repository. It
+refuses (``HarnessInputError``, exit 2 in the CLI) what it cannot read as one clear setup: a
+subfolder of a repository, a linked worktree or other ``.git`` entry, the home folder, a project
+file that is, or sits in, a link, two sources that are one file, a file over 1 MB or not a plain
+file, invalid JSON, and a wrong type (null included) under a key the checks read. Keys the
+checks do not read are not looked at, so a bad value there, which makes Claude Code skip the
+whole file, goes unnoticed.
 
-One rule for every key: credit goes only to what an untrusted session in this folder surely
-runs or applies. What waits for folder trust is listed in ``only_if_trusted`` and earns nothing:
-shared ``permissions.allow``, and the hooks and ``env`` of both project files (the docs name
-allow rules and env; they do not say hooks in the shared file wait, so they get no credit; a
-tracked local file is repository-supplied and git is not run). What weakens counts at once,
-trusted or not: ``disableAllHooks`` and ``hooksEnabled: false`` anywhere, and the penalty
-variable ``CLAUDE_CODE_SUBAGENT_MODEL``. Deny rules apply at once.
+Credit goes only to what a ``claude -p`` session in the folder surely runs or applies. The
+``permissions.allow``, command hooks (no ``if``, no ``args``) and ``env`` of both project files
+wait for folder trust (the local file may be tracked in git, which is not checked): they are
+listed in ``only_if_trusted`` and earn nothing. A project ``env`` value that differs from the
+user's removes the user's credit for that name. What weakens counts at once:
+``disableAllHooks`` or ``hooksEnabled: false``, and ``CLAUDE_CODE_SUBAGENT_MODEL`` from any file.
+Deny rules apply at once. User hooks count, although an interactive session also holds them
+back until the trust dialog is accepted; otherwise a home folder alone could earn no hook credit.
 
-Other rules (Claude Code 2.1.357, https://code.claude.com/docs/en/ settings.md, hooks.md):
-local beats shared beats user; lists join, any other key is won whole by the highest file
-(``env`` merges per variable); project ``auto`` and ``bypassPermissions`` are ignored;
-``autoMode`` is user-only. ``disableAllHooks``: a live check saw a user ``true`` beat a shared
-``false``, so a ``true`` in shared or user turns hooks off unless local sets the switch.
-``hooksEnabled`` is not in the docs; the highest file that sets it decides, as in the existing
-loader. Read-only.
+Combining (Claude Code 2.1.357, https://code.claude.com/docs/en/ settings.md and hooks.md):
+lists join and keep every source; ``env`` is resolved as described above; any other key is
+won whole by the highest of local, shared, user; project ``auto`` and ``bypassPermissions``
+are ignored; ``autoMode`` is user-only. ``disableAllHooks``: local decides when it sets it;
+otherwise ``true`` in shared or user turns hooks off (a live check saw a user ``true`` beat a
+shared ``false``, which the hooks page denies). ``hooksEnabled`` is not documented; the
+highest file that sets it decides, as in the existing loader. Read-only.
 """
 
 from __future__ import annotations
@@ -63,10 +68,6 @@ def _strs(value: object) -> bool:
     return isinstance(value, list) and all(isinstance(v, str) and v.strip() for v in value)
 
 
-def _hard_deny(value: object) -> bool:
-    return isinstance(value, str) or _strs(value)  # a multiline string is a supported form
-
-
 def _env(value: object) -> bool:
     """Scalar values only, as the existing loader (it turns each into text)."""
     return isinstance(value, dict) and all(isinstance(v, str | int | float) for v in value.values())
@@ -96,8 +97,8 @@ def _hooks(value: object) -> bool:
 
 
 def _worktree(value: object) -> bool:
-    enabled = value.get("enabled", True) if isinstance(value, dict) else value
-    return isinstance(enabled, bool) and (not isinstance(value, dict) or bool(value))
+    """Claude Code rejects the whole file for ``worktree: true``; an object is required."""
+    return isinstance(value, dict) and bool(value) and isinstance(value.get("enabled", True), bool)
 
 
 def _positive(value: object, kinds: tuple[type, ...]) -> bool:
@@ -111,7 +112,7 @@ _TABLE: dict[Key, tuple[Callable[[Any], bool], str, tuple[str, ...]]] = {
     ("permissions", "deny"): (_strs, "join", _ALL),
     ALLOW: (_strs, "join", _ALL),
     MODE: (lambda v: v in _MODES, "top", _ALL),
-    ("autoMode", "hard_deny"): (_hard_deny, "join", (USER,)),
+    ("autoMode", "hard_deny"): (_strs, "join", (USER,)),
     ENV: (_env, "top", _ALL),
     HOOKS: (_hooks, "join", _ALL),
     ("worktree",): (_worktree, "top", _ALL),
@@ -146,9 +147,12 @@ class EffectiveHarness:
     only_if_trusted: list[tuple[Origin, str]] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
 
-    def label(self, origin: Origin) -> str:
-        """``file key`` as shown to the user."""
-        return f"{self.files[origin.source]} {'.'.join(origin.key)}"
+
+def _same(a: Path, b: Path) -> bool:
+    try:
+        return a.samefile(b)
+    except OSError:
+        return False
 
 
 def _check_project(project: Path, home_dir: Path) -> None:
@@ -156,62 +160,76 @@ def _check_project(project: Path, home_dir: Path) -> None:
     if not project.is_dir():
         msg = f"Project folder not found: {project}"
         raise FileNotFoundError(msg)
-    marker = project / ".git"
-    enclosing: Path | None = None
-    for parent in () if marker.exists() else project.parents:
-        if parent.samefile(home_dir):  # also on a case-insensitive disk
-            break  # a repository rooted at the home folder does not count
-        if (parent / ".git").exists():
-            enclosing = parent
-            break
-    if project.samefile(home_dir):
+    if _same(project, home_dir):
         msg = f"{project} is the home folder; scan one project folder inside it."
-    elif marker.is_file():
-        msg = f"{project} is a linked worktree; scan the repository's main checkout."
-    elif enclosing is not None:
-        msg = f"{project} is inside a repository; scan {enclosing} instead."
-    else:
+        raise HarnessInputError(msg)
+    marker = project / ".git"
+    if os.path.lexists(marker):  # only a real folder is a repository root
+        if marker.is_symlink() or not marker.is_dir():
+            kind = "a linked worktree" if marker.is_file() else "not a plain folder"
+            msg = f"{marker} is {kind}; scan the repository's main checkout (a real .git folder)."
+            raise HarnessInputError(msg)
         return
-    raise HarnessInputError(msg)
+    for parent in project.parents:
+        if os.path.lexists(parent / ".git") and not _same(parent, home_dir):  # not a home repo
+            msg = f"{project} is inside a repository; scan {parent} instead."
+            raise HarnessInputError(msg)
 
 
 def _refuse(token: str) -> None:
     raise ValueError(token)  # NaN and Infinity are not JSON
 
 
-def _read(path: Path, label: str) -> tuple[dict[str, Any], tuple[int, int]] | None:
-    """Read one settings file as a plain, size-limited, regular file; ``None`` if missing."""
+def _open(path: Path, *, project: bool) -> int | None:
+    """Open a settings file; ``None`` if missing. A project file must not be, or sit in, a link."""
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)  # a FIFO must not block the open
     try:
-        fd = os.open(
-            path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
-        )  # a FIFO must not block the open
-    except (FileNotFoundError, NotADirectoryError):
+        if not project:
+            return os.open(path, flags)
+        if hasattr(os, "O_NOFOLLOW") and os.open in os.supports_dir_fd:
+            folder = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                return os.open(path.name, flags | os.O_NOFOLLOW, dir_fd=folder)
+            finally:
+                os.close(folder)
+        # No O_NOFOLLOW or dir_fd (Windows): lstat is the best check there, and is not race-free.
+        if path.parent.is_symlink() or path.is_symlink():
+            raise OSError(0, "a link")
+        return os.open(path, flags)
+    except FileNotFoundError:
         return None
-    except OSError as exc:
-        msg = f"{label}: cannot open ({exc.strerror})."
+
+
+def _read(
+    path: Path, label: str, *, project: bool
+) -> tuple[dict[str, Any], tuple[int, int]] | None:
+    """Read one settings file as a plain, size-limited file; ``None`` if missing."""
+    try:
+        fd = _open(path, project=project)
+    except (OSError, ValueError) as exc:
+        msg = f"{label}: cannot open ({getattr(exc, 'strerror', None) or exc}); a link is not read."
         raise HarnessInputError(msg) from exc
+    if fd is None:
+        return None
     info = os.fstat(fd)
-    regular = stat.S_ISREG(info.st_mode)
-    raw = b""
-    if regular:
-        with os.fdopen(fd, "rb") as handle:
-            raw = handle.read(MAX_BYTES + 1)
-    else:
+    if not stat.S_ISREG(info.st_mode):
         os.close(fd)
-    if not regular:
         msg = f"{label}: not a regular file."
-    elif len(raw) > MAX_BYTES:
+        raise HarnessInputError(msg)
+    with os.fdopen(fd, "rb") as handle:
+        raw = handle.read(MAX_BYTES + 1)
+    if len(raw) > MAX_BYTES:
         msg = f"{label}: larger than {MAX_BYTES} bytes."
-    else:
-        try:
-            data = json.loads(raw.decode("utf-8"), parse_constant=_refuse)
-        except (ValueError, RecursionError) as exc:
-            msg = f"{label}: not valid JSON."
-            raise HarnessInputError(msg) from exc
-        if isinstance(data, dict):
-            return data, (info.st_dev, info.st_ino)
+        raise HarnessInputError(msg)
+    try:
+        data = json.loads(raw.decode("utf-8"), parse_constant=_refuse)
+    except (ValueError, RecursionError) as exc:
+        msg = f"{label}: not valid JSON."
+        raise HarnessInputError(msg) from exc
+    if not isinstance(data, dict):
         msg = f"{label}: JSON root must be an object."
-    raise HarnessInputError(msg)
+        raise HarnessInputError(msg)
+    return data, (info.st_dev, info.st_ino)
 
 
 def _get(data: dict[str, Any], key: Key) -> tuple[bool, Any]:
@@ -236,23 +254,11 @@ def _validate(label: str, data: dict[str, Any]) -> None:
             raise HarnessInputError(msg)
 
 
-def _without(data: dict[str, Any], key: Key) -> dict[str, Any]:
-    if len(key) == 1:
-        return {k: v for k, v in data.items() if k != key[0]}
-    return {**data, key[0]: {k: v for k, v in data[key[0]].items() if k != key[1]}}
-
-
-def _lines(value: list[str] | str) -> list[str]:
-    """A rule list; a multiline string (supported for ``hard_deny``) is one rule per line."""
-    lines = (line.strip() for line in value.splitlines()) if isinstance(value, str) else value
-    return [line for line in lines if line]
-
-
 def _full_handlers(section: dict[str, Any]) -> list[tuple[str, str, str, bool]]:
     """Command handlers a session runs: (event, matcher, command, async).
 
-    Counted: ``type`` command (or absent, as in the shipped example), a non-empty command, no
-    ``if``, no ``args``.
+    Counted: ``type`` command (Claude Code ignores an entry without it), a non-empty command,
+    no ``if``, no ``args``.
     """
     return [
         (
@@ -265,9 +271,15 @@ def _full_handlers(section: dict[str, Any]) -> list[tuple[str, str, str, bool]]:
         for group in groups
         for h in group.get("hooks", [])
         if str(h.get("command", "")).strip()
-        and h.get("type", "command") == "command"
+        and h.get("type") == "command"
         and not {"if", "args"} & h.keys()
     ]
+
+
+def _without(data: dict[str, Any], key: Key) -> dict[str, Any]:
+    if len(key) == 1:
+        return {k: v for k, v in data.items() if k != key[0]}
+    return {**data, key[0]: {k: v for k, v in data[key[0]].items() if k != key[1]}}
 
 
 def load_effective(
@@ -281,12 +293,18 @@ def load_effective(
     ``home`` is the user's Claude folder (default ``~/.claude``). ``drop`` removes one whole
     source ``(source, None)`` or one table key ``(source, key)`` for what-if grading.
 
-    Raises ``FileNotFoundError`` when none of the three files exists, and
-    :class:`HarnessInputError` (a ``ValueError``) for every refusal described above.
+    Raises ``FileNotFoundError`` when none of the three files exists (what ``drop`` removes still
+    counts as existing), and :class:`HarnessInputError` (a ``ValueError``) for every refusal.
     """
-    project = Path(project).expanduser().resolve()
-    user_dir = Path(home).expanduser() if home is not None else Path.home() / ".claude"
-    _check_project(project, Path.home().resolve())
+    try:
+        project = Path(project).expanduser().resolve()
+        user_dir = Path(home).expanduser() if home is not None else Path.home() / ".claude"
+        _check_project(project, Path.home().resolve())
+    except (OSError, ValueError, RuntimeError) as exc:
+        if isinstance(exc, FileNotFoundError | HarnessInputError):
+            raise
+        msg = f"Cannot resolve the folders: {exc}"
+        raise HarnessInputError(msg) from exc
     user_label = "~/.claude/settings.json" if home is None else "<home>/settings.json"
     paths = {
         USER: (user_dir / "settings.json", user_label),
@@ -296,7 +314,7 @@ def load_effective(
     loaded: dict[str, dict[str, Any]] = {}
     identities: dict[tuple[int, int], str] = {}
     for source, (path, label) in paths.items():
-        found = _read(path, label)
+        found = _read(path, label, project=source != USER)
         if found is None:
             continue
         data, identity = found
@@ -313,60 +331,61 @@ def load_effective(
     for source, key in drop:
         if key is not None and source in kept and _get(kept[source], key)[0]:
             kept[source] = _without(kept[source], key)
-    harness = EffectiveHarness(
-        project,
-        {s: paths[s][1] for s in loaded},
-        {s: [key for key in _TABLE if _get(d, key)[0]] for s, d in loaded.items()},
-    )
+    keys = {s: [key for key in _TABLE if _get(d, key)[0]] for s, d in loaded.items()}
+    harness = EffectiveHarness(project, {s: paths[s][1] for s in loaded}, keys)
     _combine(harness, kept, user_dir)
     return harness
 
 
-def _wait(h: EffectiveHarness, origin: Origin, value: Any, top: dict[Key, Any]) -> None:
-    """File a value that waits for trust (it earns nothing); a penalty variable counts."""
+def _wait(h: EffectiveHarness, origin: Origin, value: Any, project_env: dict[str, str]) -> None:
+    """File a value that waits for trust: it earns nothing. Project env is kept as text."""
     if origin.key == HOOKS:
         waits = [f"{e} [{m or '*'}] {c}" for e, m, c, _ in _full_handlers(value)]
     else:
-        waits = [n for n in value if n != PENALTY_ENV]
+        waits = [n for n in value if n != PENALTY_ENV] if origin.key == ENV else value
     h.only_if_trusted.extend((origin, text) for text in waits)
-    if origin.key == ENV and ENV in top:
-        # A project value may replace the user's (an untrusted `-p` run uses it): no credit.
-        kept = {k: v for k, v in top[ENV][0].items() if value.get(k, v) == v}
-        top[ENV] = ({**kept, **{k: v for k, v in value.items() if k == PENALTY_ENV}}, origin)
-    elif origin.key == ENV and PENALTY_ENV in value:
-        top[ENV] = ({PENALTY_ENV: value[PENALTY_ENV]}, origin)
+    if origin.key == ENV:
+        project_env.update({str(k): str(v) for k, v in value.items()})
 
 
-def _fold(h: EffectiveHarness, layers: dict[str, dict[str, Any]]) -> tuple[Any, Any, Any, Any]:
-    """Fold the kept sources, lowest to highest: (rules, hooks, top values, switches)."""
+def _ignored(source: str, key: Key, value: Any, scopes: tuple[str, ...]) -> str:
+    if source not in scopes:
+        return "read from user settings only"
+    if key == MODE and source != USER and value in ("auto", "bypassPermissions"):
+        return f"{value} does not take effect from project files"
+    return ""
+
+
+def _fold(h: EffectiveHarness, layers: dict[str, dict[str, Any]]) -> tuple[Any, ...]:
+    """Fold the sources, lowest to highest: rules, hooks, top values, switches, env by source."""
     rules: dict[str, dict[str, list[Origin]]] = {"deny": {}, "allow": {}, "hard_deny": {}}
     hooks: dict[tuple[str, str, str, bool], list[Origin]] = {}
     top: dict[Key, tuple[Any, Origin]] = {}
     flags: dict[tuple[str, Key], tuple[bool, Origin]] = {}
+    envs: dict[str, dict[str, str]] = {USER: {}, SHARED: {}}  # SHARED holds both project files
     for source in (USER, SHARED, LOCAL):
         for key, (_, how, scopes) in _TABLE.items():
             present, value = _get(layers.get(source, {}), key)
             origin = Origin(source, key)
             if not present:
                 continue
-            if source not in scopes:
-                h.ignored.append((origin, "read from user settings only"))
-            elif key == MODE and source != USER and value in ("auto", "bypassPermissions"):
-                h.ignored.append((origin, f"{value} does not take effect from project files"))
-            elif (key == ALLOW and source == SHARED) or (key in (HOOKS, ENV) and source != USER):
-                _wait(h, origin, value, top)
+            if why := _ignored(source, key, value, scopes):
+                h.ignored.append((origin, why))
+            elif key in (ALLOW, HOOKS, ENV) and source != USER:
+                _wait(h, origin, value, envs[SHARED])
+            elif key == ENV:
+                envs[USER] = {str(k): str(v) for k, v in value.items()}
             elif how == "switch":
                 flags[source, key] = (value, origin)
             elif how == "top":
-                merged = {**top[key][0], **value} if key == ENV and key in top else value
-                top[key] = (merged, origin)  # env is merged per variable (settings reference)
+                top[key] = (value, origin)
             else:
-                adds = _full_handlers(value) if key == HOOKS else _lines(value)
+                adds = _full_handlers(value) if key == HOOKS else value
                 for item in adds:
                     store: dict[Any, list[Origin]] = hooks if key == HOOKS else rules[key[-1]]
                     bucket = store.setdefault(item, [])
                     bucket += [] if origin in bucket else [origin]
-    return rules, hooks, top, flags
+    return rules, hooks, top, flags, envs
 
 
 def _hooks_off(
@@ -396,7 +415,11 @@ def _hooks_off(
 
 def _combine(h: EffectiveHarness, layers: dict[str, dict[str, Any]], user_dir: Path) -> None:
     """Settle ``h``. The typed config and ``raw_settings`` come from one result."""
-    rules, hooks, top, flags = _fold(h, layers)
+    rules, hooks, top, flags, envs = _fold(h, layers)
+    user_env, project_env = envs[USER], envs[SHARED]
+    env = {k: v for k, v in user_env.items() if project_env.get(k, v) == v}
+    if PENALTY_ENV in project_env:
+        env[PENALTY_ENV] = project_env[PENALTY_ENV]
     off = _hooks_off(h, flags)
     perms: dict[str, Any] = {k: list(rules[k]) for k in ("deny", "allow")}
     raw: dict[str, Any] = {"permissions": perms}
@@ -405,6 +428,8 @@ def _combine(h: EffectiveHarness, layers: dict[str, dict[str, Any]], user_dir: P
     if rules["hard_deny"]:
         raw["autoMode"] = {"hard_deny": list(rules["hard_deny"])}
     raw.update({key[0]: value for key, (value, _) in top.items() if len(key) == 1})
+    if env:
+        raw["env"] = env
     if off is not None:
         raw["disableAllHooks"] = True  # also stands for hooksEnabled: false
     elif hooks:
@@ -420,7 +445,7 @@ def _combine(h: EffectiveHarness, layers: dict[str, dict[str, Any]], user_dir: P
         default_mode=str(perms.get("defaultMode", "default")),
         deny=list(rules["deny"]),
         allow=list(rules["allow"]),
-        env={str(k): str(v) for k, v in raw.get("env", {}).items()},
+        env=dict(env),
         hard_deny=list(rules["hard_deny"]),
         hooks=flatten_hooks(raw.get("hooks")),
         rule_files=_inventory_dir(user_dir / "rules", ".md"),

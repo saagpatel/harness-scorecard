@@ -15,13 +15,12 @@ from harness_scorecard.policy import EMPTY_POLICY
 from harness_scorecard.scoring import score_harness
 from tests.test_effective import STRONG, Sandbox
 
-ROOT = STRONG.parent.parent.parent
 HOOK = {"type": "command", "command": "guard.sh"}
 FORMS = {
     "empty": {},
     "hooks off by hooksEnabled": {"hooksEnabled": False, "hooks": {"Stop": [{"hooks": [HOOK]}]}},
     "hooks off by switch": {"disableAllHooks": True, "hooks": {"Stop": [{"hooks": [HOOK]}]}},
-    "hard_deny string": {"autoMode": {"hard_deny": "Bash(rm *)\n  WebFetch  \n"}},
+    "hard_deny list": {"autoMode": {"hard_deny": ["Bash(rm *)", "WebFetch"]}},
     "scalar env": {"env": {"MAX_MCP_OUTPUT_TOKENS": 25000, "DISABLE_TELEMETRY": True, "X": "1"}},
     "async hooks": {
         "hooks": {
@@ -31,7 +30,6 @@ FORMS = {
     },
     "group without hooks or matcher": {"hooks": {"Stop": [{}, {"hooks": [HOOK]}]}},
     "modes": {"permissions": {"defaultMode": "manual", "deny": ["Read(.env)"], "allow": ["Bash"]}},
-    "worktree true": {"worktree": True},
     "worktree object": {"worktree": {"baseRef": "head"}},
     "skill keys": {"skillListingBudgetFraction": 0.5, "maxSkillDescriptionChars": 400},
 }
@@ -65,7 +63,6 @@ class Parity(Sandbox):
         for fixture in (
             STRONG,
             STRONG.parent / "weak_harness",
-            ROOT / "examples" / "sample-harness",
         ):
             with self.subTest(fixture=fixture.name):
                 shutil.copytree(fixture, self.claude, dirs_exist_ok=True)

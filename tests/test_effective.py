@@ -143,10 +143,11 @@ class DocumentedSamples(Sandbox):
         """settings.md: shared allow rules and env apply only after the folder is trusted."""
         self.write(USER, {"permissions": {"allow": ["Read"]}, "env": {"A": "1"}})
         self.write(SHARED, {"permissions": {"allow": ["Bash(*)"]}, "env": {"B": "2"}})
+        self.write(LOCAL, {"permissions": {"allow": ["WebFetch"]}})
         found = self.load()
         self.assertEqual(found.config.allow, ["Read"])
         self.assertEqual(found.config.env, {"A": "1"})
-        self.assertEqual([t for _, t in found.only_if_trusted], ["Bash(*)", "B"])
+        self.assertEqual([t for _, t in found.only_if_trusted], ["Bash(*)", "B", "WebFetch"])
 
 
 class HookSwitch(Sandbox):
@@ -166,11 +167,6 @@ class HookSwitch(Sandbox):
         self.assertEqual(found.config.hooks, [])
         self.assertIn("live check", found.notes[0])
 
-    def test_an_async_handler_counts_with_its_flag_like_the_existing_loader(self):
-        quiet = {"type": "command", "command": "log.sh", "async": True}
-        self.write(USER, {"hooks": {"PostToolUse": [{"hooks": [quiet]}]}})
-        self.assertEqual([h.async_hook for h in self.load().config.hooks], [True])
-
     def test_async_rewake_runs_in_the_background_so_it_is_not_blocking(self):
         rewake = {"type": "command", "command": "git-safety.sh", "asyncRewake": True}
         self.write(USER, {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [rewake]}]}})
@@ -180,12 +176,6 @@ class HookSwitch(Sandbox):
         self.write(USER, {"hooksEnabled": False, "hooks": {"Stop": [self.hook]}})
         self.write(LOCAL, {"hooksEnabled": True})
         self.assertEqual(len(self.load().config.hooks), 1)
-
-    def test_hooks_enabled_false_turns_hooks_off(self):
-        self.write(USER, {"hooksEnabled": False, "hooks": {"Stop": [self.hook]}})
-        found = self.load()
-        self.assertEqual(found.config.hooks, [])
-        self.assertEqual(found.hooks_off, Origin(USER, ("hooksEnabled",)))
 
     def test_only_full_command_handlers_count(self):
         prompt = {"type": "prompt", "command": "guard.sh"}
@@ -207,11 +197,12 @@ class Stack(Sandbox):
         found = self.load()
         card = score_harness(found.config, ALL_CHECKS, EMPTY_POLICY)
         self.assertEqual(card.grade.value, "F")
-        self.assertEqual(found.label(found.hooks_off), ".claude/settings.json disableAllHooks")
+        self.assertEqual(found.hooks_off, Origin(SHARED, ("disableAllHooks",)))
+        self.assertEqual(found.files[SHARED], ".claude/settings.json")
 
     def test_lower_true_does_not_shine_through_a_higher_object(self):
         """A user worktree: true must not survive a local worktree object that disables it."""
-        self.write(USER, {"worktree": True})
+        self.write(USER, {"worktree": {"enabled": True, "baseRef": "head"}})
         self.write(LOCAL, {"worktree": {"enabled": False}})
         config = self.load().config
         self.assertEqual(config.raw_settings["worktree"], {"enabled": False})
@@ -232,20 +223,11 @@ class Stack(Sandbox):
         self.assertEqual(found.config.env, {"B": "1", "CLAUDE_CODE_SUBAGENT_MODEL": "m"})
         self.assertEqual(len(found.only_if_trusted), 3)
 
-    def test_hard_deny_string_gives_one_rule_per_line_with_the_user_file_as_source(self):
-        self.write(USER, {"autoMode": {"hard_deny": "a\n  b  \n\n"}})
-        found = self.load()
-        self.assertEqual(found.config.hard_deny, ["a", "b"])
-        self.assertEqual(
-            found.rule_origins[("hard_deny", "b")], [Origin(USER, ("autoMode", "hard_deny"))]
-        )
-
-    def test_hard_deny_is_user_only(self):
-        self.write(USER, {"autoMode": {"hard_deny": ["a"]}})
-        self.write(LOCAL, {"autoMode": {"hard_deny": ["b"]}})
-        found = self.load()
-        self.assertEqual(found.config.hard_deny, ["a"])
-        self.assertEqual(len(found.ignored), 1)
+    def test_project_env_is_resolved_first_and_compared_as_text(self):
+        self.write(USER, {"env": {"MAX_MCP_OUTPUT_TOKENS": 1, "DISABLE_TELEMETRY": "1"}})
+        self.write(SHARED, {"env": {"MAX_MCP_OUTPUT_TOKENS": True, "DISABLE_TELEMETRY": "0"}})
+        self.write(LOCAL, {"env": {"DISABLE_TELEMETRY": "1"}})
+        self.assertEqual(self.load().config.env, {"DISABLE_TELEMETRY": "1"})
 
     def test_drop_a_source_or_a_key(self):
         self.write(USER, {"permissions": {"deny": ["a"]}})
@@ -260,6 +242,13 @@ class Stack(Sandbox):
         (self.claude / "settings.json").unlink()
         with self.assertRaises(FileNotFoundError):
             self.load()
+
+    def test_hard_deny_is_user_only(self):
+        self.write(USER, {"autoMode": {"hard_deny": ["a"]}})
+        self.write(LOCAL, {"autoMode": {"hard_deny": ["b"]}})
+        found = self.load()
+        self.assertEqual(found.config.hard_deny, ["a"])
+        self.assertEqual(len(found.ignored), 1)
 
     def test_a_repository_at_the_home_folder_does_not_count(self):
         (self.home / ".git").mkdir()
@@ -278,13 +267,48 @@ class Refusals(Sandbox):
         (self.project / ".git").write_text("gitdir: /elsewhere", encoding="utf-8")
         self.refused("linked worktree", "main checkout")
 
+    def test_a_repository_above_the_home_folder_counts(self):
+        (self.home.parent / ".git").mkdir()
+        self.refused("inside a repository", str(self.home.parent))
+
+    def test_unusable_paths_are_refused_not_crashes(self):
+        for bad in ("a\0b", "~no-such-user-x/y"):
+            with self.subTest(bad=bad), self.assertRaises(HarnessInputError):
+                load_effective(bad)
+
     def test_home_folder_as_project(self):
         self.refused("home folder", project=self.home)
 
     def test_two_sources_that_are_one_file(self):
         self.write(USER, {})
-        (self.project / ".claude" / "settings.json").symlink_to(self.claude / "settings.json")
-        self.refused("same file", ".claude/settings.json")
+        os.link(self.claude / "settings.json", self.project / ".claude" / "settings.local.json")
+        self.refused("same file", ".claude/settings.local.json")
+
+    def test_a_project_file_that_is_a_link_is_refused_but_the_user_file_may_be_one(self):
+        outside = self.home / "other.json"
+        outside.write_text('{"permissions": {"deny": ["x"]}}', encoding="utf-8")
+        (self.project / ".claude" / "settings.json").symlink_to(outside)
+        self.refused(".claude/settings.json", "link")
+        (self.project / ".claude" / "settings.json").unlink()
+        (self.claude / "settings.json").symlink_to(outside)
+        self.assertEqual(load_effective(self.project).config.deny, ["x"])
+
+    def test_a_project_claude_folder_that_is_a_link_is_refused(self):
+        elsewhere = self.home / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / "settings.json").write_text("{}", encoding="utf-8")
+        shutil.rmtree(self.project / ".claude")
+        (self.project / ".claude").symlink_to(elsewhere)
+        self.refused(".claude/settings.json", "link")
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "needs os.mkfifo")
+    def test_a_git_entry_that_is_not_a_folder_is_refused_even_inside_a_repository(self):
+        (self.home / "repo" / "pkg").mkdir(parents=True)
+        (self.home / "repo" / ".git").mkdir()
+        os.mkfifo(self.home / "repo" / "pkg" / ".git")
+        self.refused("not a plain folder", project=self.home / "repo" / "pkg")
+        (self.project / ".git").symlink_to(self.home / "repo" / ".git")
+        self.refused("not a plain folder")
 
     def test_invalid_json(self):
         self.write(SHARED, "{not json")
@@ -298,6 +322,8 @@ class Refusals(Sandbox):
             "env": {"env": {"A": [1]}},
             "hooks": {"hooks": {"PreToolUse": {}}},
             "worktree": {"worktree": None},
+            "worktree true": {"worktree": True},
+            "autoMode.hard_deny": {"autoMode": {"hard_deny": "a\nb"}},
             "worktree empty": {"worktree": {}},
             "worktree enabled": {"worktree": {"enabled": "false"}},
             "skillListingBudgetFraction 50": {"skillListingBudgetFraction": 50},
