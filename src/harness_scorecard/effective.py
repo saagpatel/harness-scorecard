@@ -6,23 +6,26 @@ project is a repository root (a real ``.git`` folder) or a folder outside any re
 refuses (``HarnessInputError``, exit 2 in the CLI) what it cannot read as one clear setup: a
 subfolder of a repository, a linked worktree or other ``.git`` entry, the home folder, a project
 file that is, or sits in, a link, two sources that are one file, a file over 1 MB or not a plain
-file, invalid JSON, and a wrong type (null included) under a key the checks read. Other keys are
-not looked at.
+file, invalid JSON, and a wrong type (null included) under a key the checks read. Keys the
+checks do not read are not looked at, so a bad value there, which makes Claude Code skip the
+whole file, goes unnoticed.
 
-Credit goes only to what an untrusted session in the folder surely runs or applies. Shared
-``permissions.allow`` and the hooks and ``env`` of both project files wait for folder trust (or
-may be tracked in git, which is not checked): they are listed in ``only_if_trusted`` and earn
-nothing. A project ``env`` value that differs from the user's removes the user's credit for that
-name. What weakens counts at once: ``disableAllHooks`` or ``hooksEnabled: false``, and the
-variable ``CLAUDE_CODE_SUBAGENT_MODEL`` from any file. Deny rules apply at once.
+Credit goes only to what a ``claude -p`` session in the folder surely runs or applies. The
+``permissions.allow``, command hooks (no ``if``, no ``args``) and ``env`` of both project files
+wait for folder trust (the local file may be tracked in git, which is not checked): they are
+listed in ``only_if_trusted`` and earn nothing. A project ``env`` value that differs from the
+user's removes the user's credit for that name. What weakens counts at once:
+``disableAllHooks`` or ``hooksEnabled: false``, and ``CLAUDE_CODE_SUBAGENT_MODEL`` from any file.
+Deny rules apply at once. User hooks count, although an interactive session also holds them
+back until the trust dialog is accepted; otherwise a home folder alone could earn no hook credit.
 
 Combining (Claude Code 2.1.357, https://code.claude.com/docs/en/ settings.md and hooks.md):
-lists join and keep every source; any other key is won whole by the highest of local, shared,
-user; project ``auto`` and ``bypassPermissions`` are ignored; ``autoMode`` is user-only.
-``disableAllHooks``: local decides when it sets it; otherwise ``true`` in shared or user turns
-hooks off (a live check saw a user ``true`` beat a shared ``false``, which the page denies).
-``hooksEnabled`` is not documented; the highest file that sets it decides, as in the existing
-loader. Read-only.
+lists join and keep every source; ``env`` is resolved as described above; any other key is won whole by the
+highest of local, shared, user; project ``auto`` and ``bypassPermissions`` are ignored;
+``autoMode`` is user-only. ``disableAllHooks``: local decides when it sets it; otherwise
+``true`` in shared or user turns hooks off (a live check saw a user ``true`` beat a shared
+``false``, which the hooks page denies). ``hooksEnabled`` is not documented; the highest file
+that sets it decides, as in the existing loader. Read-only.
 """
 
 from __future__ import annotations
@@ -65,10 +68,6 @@ def _strs(value: object) -> bool:
     return isinstance(value, list) and all(isinstance(v, str) and v.strip() for v in value)
 
 
-def _hard_deny(value: object) -> bool:
-    return isinstance(value, str) or _strs(value)  # a multiline string is a supported form
-
-
 def _env(value: object) -> bool:
     """Scalar values only, as the existing loader (it turns each into text)."""
     return isinstance(value, dict) and all(isinstance(v, str | int | float) for v in value.values())
@@ -98,8 +97,8 @@ def _hooks(value: object) -> bool:
 
 
 def _worktree(value: object) -> bool:
-    enabled = value.get("enabled", True) if isinstance(value, dict) else value
-    return isinstance(enabled, bool) and (not isinstance(value, dict) or bool(value))
+    """Claude Code rejects the whole file for ``worktree: true``; an object is required."""
+    return isinstance(value, dict) and bool(value) and isinstance(value.get("enabled", True), bool)
 
 
 def _positive(value: object, kinds: tuple[type, ...]) -> bool:
@@ -113,7 +112,7 @@ _TABLE: dict[Key, tuple[Callable[[Any], bool], str, tuple[str, ...]]] = {
     ("permissions", "deny"): (_strs, "join", _ALL),
     ALLOW: (_strs, "join", _ALL),
     MODE: (lambda v: v in _MODES, "top", _ALL),
-    ("autoMode", "hard_deny"): (_hard_deny, "join", (USER,)),
+    ("autoMode", "hard_deny"): (_strs, "join", (USER,)),
     ENV: (_env, "top", _ALL),
     HOOKS: (_hooks, "join", _ALL),
     ("worktree",): (_worktree, "top", _ALL),
@@ -148,12 +147,19 @@ class EffectiveHarness:
     notes: list[str] = field(default_factory=list)
 
 
+def _same(a: Path, b: Path) -> bool:
+    try:
+        return a.samefile(b)
+    except OSError:
+        return False
+
+
 def _check_project(project: Path, home_dir: Path) -> None:
     """Refuse every folder that is not a repository root or a folder outside any repository."""
     if not project.is_dir():
         msg = f"Project folder not found: {project}"
         raise FileNotFoundError(msg)
-    if project.samefile(home_dir):
+    if _same(project, home_dir):
         msg = f"{project} is the home folder; scan one project folder inside it."
         raise HarnessInputError(msg)
     marker = project / ".git"
@@ -164,9 +170,7 @@ def _check_project(project: Path, home_dir: Path) -> None:
             raise HarnessInputError(msg)
         return
     for parent in project.parents:
-        if parent.samefile(home_dir):
-            break  # a repository rooted at the home folder does not count
-        if os.path.lexists(parent / ".git"):
+        if os.path.lexists(parent / ".git") and not _same(parent, home_dir):  # not a home repo
             msg = f"{project} is inside a repository; scan {parent} instead."
             raise HarnessInputError(msg)
 
@@ -201,8 +205,8 @@ def _read(
     """Read one settings file as a plain, size-limited file; ``None`` if missing."""
     try:
         fd = _open(path, project=project)
-    except OSError as exc:
-        msg = f"{label}: cannot open ({exc.strerror}); a link is not read."
+    except (OSError, ValueError) as exc:
+        msg = f"{label}: cannot open ({getattr(exc, 'strerror', None) or exc}); a link is not read."
         raise HarnessInputError(msg) from exc
     if fd is None:
         return None
@@ -249,17 +253,11 @@ def _validate(label: str, data: dict[str, Any]) -> None:
             raise HarnessInputError(msg)
 
 
-def _lines(value: list[str] | str) -> list[str]:
-    """A rule list; a multiline string (supported for ``hard_deny``) is one rule per line."""
-    lines = (line.strip() for line in value.splitlines()) if isinstance(value, str) else value
-    return [line for line in lines if line]
-
-
 def _full_handlers(section: dict[str, Any]) -> list[tuple[str, str, str, bool]]:
     """Command handlers a session runs: (event, matcher, command, async).
 
-    Counted: ``type`` command (or absent, as in the shipped example), a non-empty command, no
-    ``if``, no ``args``.
+    Counted: ``type`` command (Claude Code ignores an entry without it), a non-empty command,
+    no ``if``, no ``args``.
     """
     return [
         (
@@ -272,7 +270,7 @@ def _full_handlers(section: dict[str, Any]) -> list[tuple[str, str, str, bool]]:
         for group in groups
         for h in group.get("hooks", [])
         if str(h.get("command", "")).strip()
-        and h.get("type", "command") == "command"
+        and h.get("type") == "command"
         and not {"if", "args"} & h.keys()
     ]
 
@@ -284,9 +282,15 @@ def load_effective(project: Path | str, *, home: Path | str | None = None) -> Ef
     when none of the three files exists, and :class:`HarnessInputError` (a ``ValueError``) for
     every refusal described above.
     """
-    project = Path(project).expanduser().resolve()
-    user_dir = Path(home).expanduser() if home is not None else Path.home() / ".claude"
-    _check_project(project, Path.home().resolve())
+    try:
+        project = Path(project).expanduser().resolve()
+        user_dir = Path(home).expanduser() if home is not None else Path.home() / ".claude"
+        _check_project(project, Path.home().resolve())
+    except (OSError, ValueError, RuntimeError) as exc:
+        if isinstance(exc, FileNotFoundError | HarnessInputError):
+            raise
+        msg = f"Cannot resolve the folders: {exc}"
+        raise HarnessInputError(msg) from exc
     user_label = "~/.claude/settings.json" if home is None else "<home>/settings.json"
     paths = {
         USER: (user_dir / "settings.json", user_label),
@@ -348,7 +352,7 @@ def _fold(h: EffectiveHarness, layers: dict[str, dict[str, Any]]) -> tuple[Any, 
                 continue
             if why := _ignored(source, key, value, scopes):
                 h.ignored.append((origin, why))
-            elif (key == ALLOW and source == SHARED) or (key in (HOOKS, ENV) and source != USER):
+            elif key in (ALLOW, HOOKS, ENV) and source != USER:
                 _wait(h, origin, value, envs[SHARED])
             elif key == ENV:
                 envs[USER] = {str(k): str(v) for k, v in value.items()}
@@ -357,7 +361,7 @@ def _fold(h: EffectiveHarness, layers: dict[str, dict[str, Any]]) -> tuple[Any, 
             elif how == "top":
                 top[key] = (value, origin)
             else:
-                adds = _full_handlers(value) if key == HOOKS else _lines(value)
+                adds = _full_handlers(value) if key == HOOKS else value
                 for item in adds:
                     store: dict[Any, list[Origin]] = hooks if key == HOOKS else rules[key[-1]]
                     bucket = store.setdefault(item, [])

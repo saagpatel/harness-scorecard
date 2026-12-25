@@ -143,10 +143,11 @@ class DocumentedSamples(Sandbox):
         """settings.md: shared allow rules and env apply only after the folder is trusted."""
         self.write(USER, {"permissions": {"allow": ["Read"]}, "env": {"A": "1"}})
         self.write(SHARED, {"permissions": {"allow": ["Bash(*)"]}, "env": {"B": "2"}})
+        self.write(LOCAL, {"permissions": {"allow": ["WebFetch"]}})
         found = self.load()
         self.assertEqual(found.config.allow, ["Read"])
         self.assertEqual(found.config.env, {"A": "1"})
-        self.assertEqual([t for _, t in found.only_if_trusted], ["Bash(*)", "B"])
+        self.assertEqual([t for _, t in found.only_if_trusted], ["Bash(*)", "B", "WebFetch"])
 
 
 class HookSwitch(Sandbox):
@@ -212,7 +213,7 @@ class Stack(Sandbox):
 
     def test_lower_true_does_not_shine_through_a_higher_object(self):
         """A user worktree: true must not survive a local worktree object that disables it."""
-        self.write(USER, {"worktree": True})
+        self.write(USER, {"worktree": {"enabled": True, "baseRef": "head"}})
         self.write(LOCAL, {"worktree": {"enabled": False}})
         config = self.load().config
         self.assertEqual(config.raw_settings["worktree"], {"enabled": False})
@@ -239,14 +240,6 @@ class Stack(Sandbox):
         self.write(LOCAL, {"env": {"DISABLE_TELEMETRY": "1"}})
         self.assertEqual(self.load().config.env, {"DISABLE_TELEMETRY": "1"})
 
-    def test_hard_deny_string_gives_one_rule_per_line_with_the_user_file_as_source(self):
-        self.write(USER, {"autoMode": {"hard_deny": "a\n  b  \n\n"}})
-        found = self.load()
-        self.assertEqual(found.config.hard_deny, ["a", "b"])
-        self.assertEqual(
-            found.rule_origins[("hard_deny", "b")], [Origin(USER, ("autoMode", "hard_deny"))]
-        )
-
     def test_hard_deny_is_user_only(self):
         self.write(USER, {"autoMode": {"hard_deny": ["a"]}})
         self.write(LOCAL, {"autoMode": {"hard_deny": ["b"]}})
@@ -270,6 +263,15 @@ class Refusals(Sandbox):
     def test_linked_worktree(self):
         (self.project / ".git").write_text("gitdir: /elsewhere", encoding="utf-8")
         self.refused("linked worktree", "main checkout")
+
+    def test_a_repository_above_the_home_folder_counts(self):
+        (self.home.parent / ".git").mkdir()
+        self.refused("inside a repository", str(self.home.parent))
+
+    def test_unusable_paths_are_refused_not_crashes(self):
+        for bad in ("a\0b", "~no-such-user-x/y"):
+            with self.subTest(bad=bad), self.assertRaises(HarnessInputError):
+                load_effective(bad)
 
     def test_home_folder_as_project(self):
         self.refused("home folder", project=self.home)
@@ -317,6 +319,8 @@ class Refusals(Sandbox):
             "env": {"env": {"A": [1]}},
             "hooks": {"hooks": {"PreToolUse": {}}},
             "worktree": {"worktree": None},
+            "worktree true": {"worktree": True},
+            "autoMode.hard_deny": {"autoMode": {"hard_deny": "a\nb"}},
             "worktree empty": {"worktree": {}},
             "worktree enabled": {"worktree": {"enabled": "false"}},
             "skillListingBudgetFraction 50": {"skillListingBudgetFraction": 50},
