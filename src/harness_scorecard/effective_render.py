@@ -94,7 +94,7 @@ def console_lines(report: EffectiveReport) -> list[str]:
         out.append("    (never counted toward the grade):")
         out.extend(f"      {redact_text(e.value)}   <- {_where(e)}" for e in report.only_if_trusted)
     if report.ignored:
-        out.append("    Ignored by Claude Code:")
+        out.append("    Ignored (earns no credit):")
         out.extend(f"      {_where(e)}: {redact_text(e.value)}" for e in report.ignored)
     if report.notes:
         out.append("    Notes:")
@@ -147,7 +147,7 @@ def html_section(data: dict[str, Any]) -> str:
             f"(never counted toward the grade):</p><ul>{trusted}</ul>"
         )
     if ignored:
-        sections.append(f"<p>Ignored by Claude Code:</p><ul>{ignored}</ul>")
+        sections.append(f"<p>Ignored (earns no credit):</p><ul>{ignored}</ul>")
     if notes:
         sections.append(f"<p>Notes:</p><ul>{notes}</ul>")
     return '<div class="effective">' + "".join(sections) + "</div>"
