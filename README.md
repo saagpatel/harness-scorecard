@@ -13,7 +13,7 @@ The rubric is the product: every check traces to a **documented red-team failure
 ```text
 $ harness-scorecard scan examples/sample-harness
 
-Harness Scorecard  v1.9.0
+Harness Scorecard  v1.9.1
 Target: examples/sample-harness   (claude-code)
 
   GRADE:  F        overall 0.26 / 1.00
@@ -411,7 +411,7 @@ with `approval_policy = "never"`. Console, JSON, HTML, SARIF, and summary scorec
 
 ## Status
 
-Version 1.14.0 uses rubric 1.9.0.
+Version 1.14.0 uses rubric 1.9.0. This checkout uses rubric 1.9.1.
 `harness-scorecard --version` shows both the installed package version and its rubric.
 CI tests Python 3.12 through 3.15.
 

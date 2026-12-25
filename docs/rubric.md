@@ -1,4 +1,4 @@
-# Harness Scorecard Rubric (v1.9.0)
+# Harness Scorecard Rubric (v1.9.1)
 
 > The rubric **is** the product. It encodes real, documented red-team findings from
 > operating mature coding-agent harnesses into a set of statically-checkable signals,
@@ -168,6 +168,13 @@ harness shows in config. *Failure mode* = the documented incident it guards agai
   Failure mode: agent (or an injected instruction) reads private keys / cloud creds and exfiltrates.
   Proof: [`examples/redteam/claude-d1-credential-exposure`](../examples/redteam/claude-d1-credential-exposure/ATTACK.md).
   Deny rules are parsed into a tool and argument; PASS requires Read globs that match sample files throughout every listed credential location.
+  Paths are read as [Claude Code documents them](https://code.claude.com/docs/en/permissions.md):
+  only `~/path` and the absolute `//path` reach a home folder. `/Users/alex/.ssh/**` is relative
+  to the settings source, so it does not count; write `~/.ssh/**` or `//Users/alex/.ssh/**`.
+  `**/.env*`, `.env*` and `//**/.env*` cover `.env` files; `/**/.env*` does not count.
+  Known limits: a `//Users/NAME/` or `//home/NAME/` rule counts for any NAME, and a later `!` rule
+  that carves files out again is not taken into account. HS-D1-04, HS-D1-06 and the claims audit
+  ignore Read and Edit rules that start with `/Users/`, `/home/` or `$HOME/`.
 - **HS-D1-02 — Sensitive-read Bash backstop (3, STATIC)**
   Signal: a PreToolUse `Bash` hook that re-blocks sensitive-file reads, so a crafted
   `cat ~/.ssh/id_rsa` can't slip past tool-level denies. Failure mode: deny lists only
@@ -448,9 +455,14 @@ unredacted source text and paths. Scans do not send data off the machine.
 Console, JSON, HTML, SARIF, and summary scorecards include the rubric version (`RUBRIC_VERSION`).
 Adding/retiring checks, or changing which checks count
 toward the grade, bumps the version. Current
-rubric: **1.9.0**. Check IDs (`HS-Dn-nn` / `CDX-Dn-nn`) are stable and never reused.
+rubric: **1.9.1**. Check IDs (`HS-Dn-nn` / `CDX-Dn-nn`) are stable and never reused.
 
 Retired check IDs: `HS-D10-03`, `CDX-D7-03`, `CDX-D7-04`, and `CDX-D7-05` remain reserved.
+
+Rubric 1.9.1 corrects two false readings of Claude Code settings without new checks or weights.
+Read and Edit deny paths are anchored as Claude Code documents them (see HS-D1-01), and
+`hooksEnabled`, which is not a Claude Code setting, no longer turns hooks off. Grades can move
+either way.
 
 Rubric 1.9.0 tightens existing PASS conditions for effective deny matching, hook eligibility,
 Codex profiles, and coverage-sensitive checks. No checks or weights were added.

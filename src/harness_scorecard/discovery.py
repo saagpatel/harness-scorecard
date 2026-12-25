@@ -68,7 +68,7 @@ class HarnessConfig:
         """Match tokens only inside deny arguments for the requested tool."""
         for entry in self.deny:
             parsed = _parse_deny_rule(entry)
-            if parsed is None:
+            if parsed is None or misses_home(entry):
                 continue
             rule_tool, argument = parsed
             if rule_tool == tool and any(needle.lower() in argument.lower() for needle in needles):
@@ -82,8 +82,8 @@ class HarnessConfig:
             parsed = _parse_deny_rule(entry)
             if parsed is None or parsed[0] != tool:
                 continue
-            pattern = _canonical_path(parsed[1])
-            if all(fnmatch.fnmatchcase(sample, pattern) for sample in samples):
+            pattern = _rule_pattern(parsed[1], in_home=path.startswith("~/"))
+            if pattern and all(fnmatch.fnmatchcase(sample, pattern) for sample in samples):
                 return True
         return False
 
@@ -129,21 +129,52 @@ def _parse_deny_rule(rule: str) -> tuple[str, str] | None:
     return (match.group(1), match.group(2)) if match else None
 
 
-def _canonical_path(path: str) -> str:
-    return re.sub(
-        r"(?:~|\$home|/users/[^/]+|/home/[^/]+)(?=/)",
-        "<home>",
-        path.lower().replace("\\", "/"),
+_HOME_DIR = "/users/<user>"  # stands for any user's home folder
+_MISSED_HOME_RE = re.compile(r"(?:/(?:users|home)|\$home)/", re.IGNORECASE)
+
+
+def misses_home(rule: str) -> bool:
+    """True for a Read or Edit rule that names a home folder but does not reach it.
+
+    Claude Code reads ``/Users/x/...`` relative to the settings source and ``$HOME/...``
+    relative to the current directory; only ``~/`` and ``//`` leave those folders
+    (https://code.claude.com/docs/en/permissions.md, "How path patterns match").
+    """
+    parsed = _parse_deny_rule(rule)
+    return (
+        parsed is not None
+        and parsed[0] in ("Read", "Edit")
+        and _MISSED_HOME_RE.match(parsed[1].replace("\\", "/")) is not None
     )
 
 
+def _rule_pattern(argument: str, *, in_home: bool) -> str | None:
+    """A Read or Edit path rule as an absolute glob, or ``None`` when it cannot apply.
+
+    ``~/path`` is in the home folder and ``//path`` is absolute. ``/path`` is relative to the
+    settings source, so it covers neither a home folder nor every project. Any other path is
+    relative to the current directory: it covers files there (a bare name at any depth), but no
+    home folder. A lone ``*`` is every use of the tool.
+    """
+    text = argument.lower().replace("\\", "/")
+    if text == "*":
+        return text
+    if text.startswith("~/"):
+        return _HOME_DIR + text[1:]
+    if text.startswith("//"):
+        path = re.sub(r"^/(?:[a-z]/)?(?:users|home)/", "/users/", text[1:])
+        return re.sub(r"^/users/[^/*]+(?=/)", _HOME_DIR, path)
+    if text.startswith("/") or in_home:
+        return None
+    return text if "/" in text else f"**/{text}"
+
+
 def _path_samples(path: str) -> list[str]:
-    root = _canonical_path(path).rstrip("/")
-    if root == "**/.env*":
+    """Files that a rule must match to cover ``path`` (``~/...`` or ``**/.env*``)."""
+    if path == "**/.env*":
         return ["/workspace/.env", "/workspace/nested/.env.local"]
-    if root.startswith("<home>/"):
-        return [root + "/__credential__", root + "/nested/__credential__"]
-    return [root, root + "/__credential__"]
+    root = _HOME_DIR + path.lower().removeprefix("~").rstrip("/")
+    return [root + "/__credential__", root + "/nested/__credential__"]
 
 
 def _merge_settings(base: dict[str, Any], local: dict[str, Any]) -> dict[str, Any]:
@@ -227,7 +258,7 @@ def load_harness(root: Path | str, *, with_local: bool = True) -> HarnessConfig:
         hard_deny=_normalize_hard_deny(auto_mode.get("hard_deny")),
         hooks=(
             []
-            if settings.get("disableAllHooks") is True or settings.get("hooksEnabled") is False
+            if settings.get("disableAllHooks") is True
             else _flatten_hooks(settings.get("hooks", {}))
         ),
         rule_files=_inventory_dir(root / "rules", ".md"),

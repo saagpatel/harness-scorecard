@@ -55,6 +55,70 @@ class TestD1OnFixtures(unittest.TestCase):
         self.assertIsNone(result.triggered_gate_cap)
 
 
+class TestPathRuleAnchors(unittest.TestCase):
+    """permissions.md, "How path patterns match": what a Read or Edit path is relative to."""
+
+    def covers(self, path, *rules):
+        config = make_config(deny=[f"Read({rule})" for rule in rules])
+        return config.deny_covers_path("Read", path)
+
+    def test_home_and_absolute_forms_cover_a_home_folder(self):
+        for rule in (
+            "~/.ssh/**",
+            "~/**",
+            "//Users/alex/.ssh/**",
+            "//home/alex/.ssh/**",
+            "//c/Users/alex/.ssh/**",
+            "//Users/**",
+            "//home/*/.ssh/**",
+            "//**/.ssh/**",
+            "//**",
+            "*",
+        ):
+            with self.subTest(rule=rule):
+                self.assertTrue(self.covers("~/.ssh", rule))
+
+    def test_other_forms_do_not_cover_a_home_folder(self):
+        for rule in (
+            "/Users/alex/.ssh/**",  # relative to the settings source
+            "/home/alex/.ssh/**",
+            "/**/.ssh/**",
+            "/**",
+            ".ssh/**",  # relative to the current directory
+            "**/.ssh/**",
+            "**",
+            "./~/.ssh/**",
+            "$HOME/.ssh/**",
+            "x/Users/alex/.ssh/**",
+            "//tmp/Users/alex/.ssh/**",
+            "//Users/alex/.sshx/**",
+            "!~/.ssh/**",
+        ):
+            with self.subTest(rule=rule):
+                self.assertFalse(self.covers("~/.ssh", rule))
+
+    def test_env_files_are_covered_below_the_current_directory_or_everywhere(self):
+        for rule in ("**/.env*", ".env*", "//**/.env*", "**", "*"):
+            with self.subTest(rule=rule):
+                self.assertTrue(self.covers("**/.env*", rule))
+        for rule in ("/**/.env*", "/.env*", "./.env*", ".env", "~/**/.env*", "!**/.env*"):
+            with self.subTest(rule=rule):
+                self.assertFalse(self.covers("**/.env*", rule))
+
+    def test_a_single_slash_home_path_protects_no_token_store_or_wallet(self):
+        for check_id, tail in (("HS-D1-04", ".harness/.tokens/**"), ("HS-D1-06", "metamask/**")):
+            for start, status in (
+                ("/Users/alex/", Status.FAIL),
+                ("$HOME/", Status.FAIL),
+                ("//Users/alex/", Status.PASS),
+                ("~/", Status.PASS),
+                ("/", Status.PASS),  # inside the folder of the settings file
+            ):
+                with self.subTest(check=check_id, start=start):
+                    config = make_config(deny=[f"Read({start}{tail})"])
+                    self.assertEqual(get_check(check_id).run(config).status, status)
+
+
 class TestD4BypassAwareness(unittest.TestCase):
     """The heart of the moat: hard_deny is only credited when it is effective."""
 

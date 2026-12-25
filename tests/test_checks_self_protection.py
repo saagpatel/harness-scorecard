@@ -146,7 +146,7 @@ class TestD504StatedGuarantees(unittest.TestCase):
             self.root,
             rules={"rules.md": TWO_GUARANTEES},
             hook_scripts={"git-safety.sh": GIT_GUARD},
-            deny=["Read(/Users/someone/.ssh/**)"],
+            deny=["Read(//Users/someone/.ssh/**)"],
         )
         self.assertEqual(get_check("HS-D5-04").run(config).status, Status.PASS)
 
