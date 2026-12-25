@@ -6,6 +6,14 @@ All notable changes to Harness Scorecard are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- `scan PROJECT --effective` (with `--home DIR`) grades the settings a Claude Code session in one
+  project folder combines: user, shared project and project local. Every rule, hook and mode names
+  its source file, and the report names the file and key that weaken the grade most. It refuses
+  (exit 2) a subfolder, a linked worktree, the home folder, two sources that are one file, invalid
+  JSON, a wrong type under a key the checks read, an oversized file, and a folder or FIFO in place
+  of a file. Output without the option is unchanged.
+
 ## [1.14.0] - 2026-12-24
 
 **Why your grade may drop.** This release moves the rubric from 1.4.0 (what 1.13.1 shipped) to

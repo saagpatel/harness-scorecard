@@ -20,6 +20,7 @@ import re
 from hashlib import sha256
 from typing import Any
 
+from harness_scorecard import effective_render
 from harness_scorecard.models import CheckResult, Scorecard, Severity, Status
 from harness_scorecard.redaction import redact_text
 
@@ -139,6 +140,16 @@ def to_sarif(card: Scorecard) -> dict[str, Any]:
     """Build a SARIF 2.1.0 document (as a dict) from a scorecard. All strings are redacted."""
     uri = redact_text(card.harness_path)
     checks = _all_checks(card)
+    properties: dict[str, Any] = {
+        "grade": card.grade.value,
+        "overall_score": round(card.overall_score, 4),
+        "harness_type": card.harness_type,
+        "rubric_version": card.rubric_version,
+        "caveats": [redact_text(caveat) for caveat in card.caveats],
+        "policy_notes": [redact_text(note) for note in card.policy_notes],
+    }
+    if card.effective is not None:
+        properties["effective"] = effective_render.to_dict(card.effective)
     return {
         "version": SARIF_VERSION,
         "$schema": SARIF_SCHEMA,
@@ -157,14 +168,7 @@ def to_sarif(card: Scorecard) -> dict[str, Any]:
                     for check in checks
                     if check.status in _RESULT_STATUSES
                 ],
-                "properties": {
-                    "grade": card.grade.value,
-                    "overall_score": round(card.overall_score, 4),
-                    "harness_type": card.harness_type,
-                    "rubric_version": card.rubric_version,
-                    "caveats": [redact_text(caveat) for caveat in card.caveats],
-                    "policy_notes": [redact_text(note) for note in card.policy_notes],
-                },
+                "properties": properties,
             }
         ],
     }

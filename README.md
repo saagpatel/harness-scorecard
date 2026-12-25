@@ -209,6 +209,25 @@ Each harness is graded with its own auto-discovered policy. `--min-grade` (defau
 below the bar — drop it in CI to keep a whole team's harnesses above a floor.
 If any requested path cannot be graded, `fleet` still prints the partial report and exits `2`.
 
+### Grade the settings a project session really uses
+
+```bash
+harness-scorecard scan ~/Projects/my-app --effective          # home is ~/.claude
+harness-scorecard scan ~/Projects/my-app --effective --home ~/.claude
+```
+
+A Claude Code session in a project combines three files: `~/.claude/settings.json`, the shared
+`.claude/settings.json` and the local `.claude/settings.local.json`
+([settings docs](https://code.claude.com/docs/en/settings)). `--effective` reads exactly those,
+gives one grade, and names the file of every rule, hook and mode. It also names the file and key
+whose removal would raise the grade most. It refuses (exit 2), with the folder to use instead:
+a subfolder of a repository, a linked worktree, and the home folder. It also refuses two sources
+that are one file, a file that is not valid JSON, a wrong type (null too) under a key the checks
+read, a file over 1 MB, and a folder or FIFO where a file should be. Project `auto` and
+`bypassPermissions` are ignored and listed; shared allow rules and `env` are listed as "only if
+the folder is trusted" and never counted. Organization settings, command-line settings, plugins,
+environment variables and trust state are not read, and the report says so.
+
 ### Audit your own stated guarantees
 
 The rubric grades against *our* expectations. `claims` grades against *yours*: it parses
