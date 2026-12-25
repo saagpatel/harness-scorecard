@@ -31,7 +31,7 @@ def to_dict(report: EffectiveReport) -> dict[str, Any]:
     return {
         "claim": CLAIM,
         "claude_code_rules_version": report.claude_code_version,
-        "project": redact_text(report.project),
+        "project": clean(report.project),
         "home_grade": report.home_grade.value,
         "home_score": round(report.home_score, 4),
         "applied": [_entry(e) for e in report.applied],
@@ -63,7 +63,7 @@ def console_lines(report: EffectiveReport, grade: str) -> list[str]:
     """Console block for the effective section."""
     out = [
         f"  Effective settings: {CLAIM}  (Claude Code {report.claude_code_version} rules; "
-        f"project {redact_text(report.project)})",
+        f"project {clean(report.project)})",
         f"    Home alone: {report.home_grade.value} {report.home_score:.2f}   "
         f"After overrides: {grade}",
         f"    Weakened by: {weakening_line(report)}",
