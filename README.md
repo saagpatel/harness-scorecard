@@ -209,6 +209,23 @@ Each harness is graded with its own auto-discovered policy. `--min-grade` (defau
 below the bar — drop it in CI to keep a whole team's harnesses above a floor.
 If any requested path cannot be graded, `fleet` still prints the partial report and exits `2`.
 
+### Grade your home setup after a project's overrides
+
+```bash
+harness-scorecard scan ~/Projects/my-app --effective [--home ~/.claude]
+```
+
+The claim is exactly: *your home setup's grade after this project's overrides*. The home folder is
+graded by the ordinary scan; `--effective` applies only what the project's `.claude/settings.json`
+and `.claude/settings.local.json` change: hooks switched off, added deny rules, a permission mode,
+and a differing `env`, `worktree` or skill-catalog value (which removes the home credit for that
+key). Project allow rules, hooks, `autoMode`, project `auto` and `bypassPermissions`, and new env
+names are listed as not counted; a project never raises the grade except by adding deny rules. The
+report names every file and key it applied or removed, the change that weakens the grade most,
+and what was not read (organization and command-line settings, plugins, environment variables,
+trust state). Known limits of the ordinary scan apply too. The project must be a repository root
+or outside any repository. Not supported on Windows yet.
+
 ### Audit your own stated guarantees
 
 The rubric grades against *our* expectations. `claims` grades against *yours*: it parses

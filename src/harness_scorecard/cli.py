@@ -21,6 +21,8 @@ from harness_scorecard.diff import diff_scorecards, render_diff_console, render_
 from harness_scorecard.discovery import HarnessConfig
 from harness_scorecard.discovery_codex import CodexConfig
 from harness_scorecard.dispatch import HARNESS_TYPES, select_adapter
+from harness_scorecard.effective_render import clean
+from harness_scorecard.effective_report import grade_effective
 from harness_scorecard.explain import (
     all_check_ids,
     find_check,
@@ -137,6 +139,21 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Credit checks whose guard is auto-detected in an opaque dispatcher's source "
         "(by default such evidence only surfaces as a suggestion). Lower-trust than a "
         "hand-verified [dispatcher].credits entry.",
+    )
+
+    scan.add_argument(
+        "--effective",
+        action="store_true",
+        help="Treat PATH as one project folder (a repository root, or a folder outside any "
+        "repository) and grade your home setup after this project's overrides. The report names "
+        "each applied change with file and key, what was not counted, and the change that "
+        "weakens the grade most.",
+    )
+    scan.add_argument(
+        "--home",
+        metavar="DIR",
+        help="With --effective: the Claude home folder holding the user settings "
+        "(default: ~/.claude).",
     )
 
     diff = sub.add_parser(
@@ -290,20 +307,51 @@ def _write_reports(reports: list[tuple[str, str]], summary: tuple[str, str] | No
     return True
 
 
-def _run_scan(args: argparse.Namespace) -> int:
+def _plain_card(args: argparse.Namespace) -> Scorecard | None:
+    """Grade one harness folder as is. ``None`` after printing an input error."""
     root = Path(args.path).expanduser()
     try:
         config, checks = select_adapter(root, args.harness_type)
         policy = _resolve_policy(root, args.policy_path)
     except (OSError, ValueError) as exc:
         print(f"error: {redact_text(str(exc))}", file=sys.stderr)
-        return 2
-
+        return None
     hooks = getattr(config, "hooks", None) or []
     detected = detect_evidence(root, hooks, checks) if hooks else {}
-    card = score_harness(
+    return score_harness(
         config, checks, policy, detected=detected, credit_detected=args.credit_detected
     )
+
+
+def _effective_card(args: argparse.Namespace) -> Scorecard | None:
+    """Grade the home setup after one project's overrides. ``None`` after an error."""
+    if args.harness_type not in ("auto", "claude-code"):
+        print("error: --effective grades Claude Code settings only", file=sys.stderr)
+        return None
+    try:
+        home = Path(args.home).expanduser() if args.home is not None else None
+        policy = _resolve_policy(home or Path.home() / ".claude", args.policy_path)
+        return grade_effective(
+            Path(args.path).expanduser(), home, policy, credit_detected=args.credit_detected
+        )
+    except (OSError, ValueError, RuntimeError) as exc:
+        print(f"error: {clean(str(exc))}", file=sys.stderr)
+        return None
+
+
+def _run_scan(args: argparse.Namespace) -> int:
+    if args.home is not None and not args.effective:
+        print("error: --home is only used with --effective", file=sys.stderr)
+        return 2
+    if args.effective and args.badge_out:
+        print(
+            "error: --badge cannot carry an effective grade; use --effective without it",
+            file=sys.stderr,
+        )
+        return 2
+    card = _effective_card(args) if args.effective else _plain_card(args)
+    if card is None:
+        return 2
     output = (
         render_json(card) if args.format == "json" else render_console(card, explain=args.explain)
     )

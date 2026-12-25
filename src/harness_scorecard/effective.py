@@ -15,7 +15,8 @@ project's two settings files change about that result, and lists what it did not
   except by adding deny rules.
 
 Project files must be plain files (not links, at most 1 MB, a JSON object, right types under the
-keys it applies) or ``HarnessInputError`` names the file and key. The project must exist, be a
+keys it applies; a deny rule is at most 1000 characters with at most 16 ``[``) or
+``HarnessInputError`` names the file and key. The project must exist, be a
 repository root (a real ``.git`` folder) or lie outside any repository (one rooted at the home
 folder does not count), and not be the home folder. Not supported on Windows. Not read:
 organization and command-line settings, plugins, environment variables, trust state, and
@@ -31,10 +32,13 @@ import stat
 import sys
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from harness_scorecard.discovery import HarnessConfig, load_harness
 from harness_scorecard.parsing import HarnessInputError
+
+if TYPE_CHECKING:
+    from collections.abc import Collection
 
 SHARED, LOCAL = ".claude/settings.json", ".claude/settings.local.json"
 MAX_BYTES = 1_000_000
@@ -68,14 +72,31 @@ class EffectiveHarness:
     applied: list[Change] = field(default_factory=list)
     not_counted: list[Change] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    removed: list[tuple[str, str]] = field(default_factory=list)  # ``without`` keys that were set
 
 
-def _check_project(project: Path, home: Path) -> None:
+def _same(a: Path, b: Path) -> bool:
+    try:
+        return a.samefile(b)
+    except OSError:
+        return False
+
+
+def _check_project(project: Path, home: Path, claude: Path) -> None:
     if not project.is_dir():
         msg = f"Project folder not found: {project}"
         raise FileNotFoundError(msg)
     if project.samefile(home):
         msg = f"{project} is the home folder; scan one project folder inside it."
+        raise HarnessInputError(msg)
+    folders = (claude, home / ".claude")  # the --home folder and the real one
+    if any(_same(p, c) for p in (project, *project.parents) for c in folders) or any(
+        _same(project / ".claude", c) for c in folders
+    ):
+        msg = f"{project} is, holds, or is inside a settings folder; scan a project."
+        raise HarnessInputError(msg)
+    if project.name == ".claude":
+        msg = f"{project} is a .claude folder; scan the project that holds it."
         raise HarnessInputError(msg)
     git = project / ".git"
     if os.path.lexists(git):
@@ -101,8 +122,12 @@ def _read(project: Path, name: str) -> dict[str, Any]:
     except FileNotFoundError:
         return {}
     except OSError as exc:
-        msg = f"{label}: cannot open ({exc.strerror}); a link is not read."
-        raise HarnessInputError(msg) from exc
+        reason = exc.strerror or "error"
+    else:
+        reason = None
+    if reason:
+        msg = f"{label}: cannot open ({reason}); a link is not read."
+        raise HarnessInputError(msg)
     if not stat.S_ISREG(os.fstat(fd).st_mode):
         os.close(fd)
         msg = f"{label}: not a regular file."
@@ -114,9 +139,11 @@ def _read(project: Path, name: str) -> dict[str, Any]:
         raise HarnessInputError(msg)
     try:
         data = json.loads(raw.decode("utf-8"), parse_constant=_refuse)
-    except (ValueError, RecursionError) as exc:
-        msg = f"{label}: not valid JSON."
-        raise HarnessInputError(msg) from exc
+    except (ValueError, RecursionError):
+        data = None  # raised below, outside this block, so the error carries none of the text
+    if data is None:
+        msg = f"{label}: not valid JSON, or nested too deeply."
+        raise HarnessInputError(msg)
     if not isinstance(data, dict):
         msg = f"{label}: JSON root must be an object."
         raise HarnessInputError(msg)
@@ -132,9 +159,41 @@ def _rule_ok(rule: object) -> bool:
     return isinstance(rule, str) and 0 < len(rule) <= MAX_RULE and rule.count("[") <= MAX_BRACKETS
 
 
+def _deny_limits(key: str, data: dict[str, Any]) -> str:
+    """The sentence for a ``permissions.deny`` list of text that breaks a limit, else ``""``."""
+    perms = data.get("permissions")
+    deny = perms.get("deny", 0) if isinstance(perms, dict) else 0
+    if (
+        key == "permissions.deny"
+        and isinstance(deny, list)
+        and all(isinstance(r, str) for r in deny)
+    ):
+        return (
+            f"has a rule that is empty, over {MAX_RULE} characters "
+            f"or has more than {MAX_BRACKETS} '['"
+        )
+    return ""
+
+
+def _name(name: str) -> str:
+    """An env name as shown: escaped and shortened (it comes from a project file)."""
+    return "".join(c if c.isprintable() else f"\\u{ord(c):04x}" for c in name)[:64]
+
+
+def _whole_numbers(value: Any) -> Any:
+    """``1.0`` becomes ``1``, so the two spellings of one number compare equal."""
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    if isinstance(value, dict):
+        return {k: _whole_numbers(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_whole_numbers(v) for v in value]
+    return value
+
+
 def _json(value: object) -> str:
-    """Compare as JSON text, so ``0`` is not ``False`` and ``1`` is not ``True``."""
-    return json.dumps(value, sort_keys=True)
+    """Compare as JSON text, so ``0`` is not ``False`` and ``1`` is not ``True``, but 1 is 1.0."""
+    return json.dumps(_whole_numbers(value), sort_keys=True)
 
 
 def _is_number(value: object, *, whole: bool = False) -> bool:
@@ -164,37 +223,81 @@ def _wrong_types(data: dict[str, Any]) -> list[str]:
     return [key for key, good in ok.items() if not good]
 
 
-def load_effective(project: Path | str, *, home: Path | str | None = None) -> EffectiveHarness:
+_SWITCH_OFF = {"disableAllHooks": True, "hooksEnabled": False}  # the values that stop hooks
+
+
+def _without(data: dict[str, Any], key: str) -> dict[str, Any]:
+    """``data`` minus one applied key; ``data`` itself when the key is not there.
+
+    A hook switch with a harmless value (``hooksEnabled: true``) is left in place.
+    """
+    head, _, tail = key.partition(".")
+    section = data.get(head)
+    if head in ("env", "permissions") and tail:
+        if not isinstance(section, dict):
+            return data
+        kept = {k: v for k, v in section.items() if (_name(k) if head == "env" else k) != tail}
+        return data if len(kept) == len(section) else {**data, head: kept}
+    if key in _SWITCH_OFF and section is not _SWITCH_OFF[key]:
+        return data
+    return {k: v for k, v in data.items() if k != key}
+
+
+def load_effective(
+    project: Path | str,
+    *,
+    home: Path | str | None = None,
+    without: Collection[tuple[str, str]] = (),
+) -> EffectiveHarness:
     """The home folder's config with the project's overrides applied.
 
-    ``home`` is the user's Claude folder (default ``~/.claude``). Raises ``FileNotFoundError``
+    ``home`` is the user's Claude folder (default ``~/.claude``). ``without`` leaves out project
+    keys, ``(file, key)`` as in ``applied``, for what-if grading. Raises ``FileNotFoundError``
     when the project or the home settings are missing, :class:`HarnessInputError` otherwise
     (any other failure to read the folders or files is turned into one).
     """
     try:
-        return _load(project, home)
+        return _load(project, home, without)
     except (FileNotFoundError, HarnessInputError):
         raise
     except (OSError, RecursionError, RuntimeError, ValueError) as exc:
-        msg = f"Cannot read the settings: {exc}"
-        raise HarnessInputError(msg) from exc
+        failure = type(exc).__name__  # the text of the error may hold file content: not kept
+    msg = f"Cannot read the settings ({failure})."
+    raise HarnessInputError(msg)
 
 
-def _load(project: Path | str, home: Path | str | None) -> EffectiveHarness:
+def _load(
+    project: Path | str, home: Path | str | None, without: Collection[tuple[str, str]]
+) -> EffectiveHarness:
     if sys.platform == "win32":
         msg = "--effective is not supported on Windows yet."
         raise HarnessInputError(msg)
     user_home = Path.home()
     home_dir = (Path(home) if home is not None else user_home / ".claude").expanduser()
     project = Path(project).expanduser().resolve(strict=True)
-    _check_project(project, user_home.resolve())
-    base = load_harness(home_dir)
+    _check_project(project, user_home.resolve(), home_dir)
+    try:
+        base = load_harness(home_dir)
+    except HarnessInputError:
+        problem = "unreadable or not valid JSON"
+    except RecursionError:
+        problem = "nested too deeply"
+    else:
+        problem = ""
+    if problem:
+        msg = f"{home_dir}: a settings file is {problem}."
+        raise HarnessInputError(msg)
     files = {SHARED: _read(project, "settings.json"), LOCAL: _read(project, "settings.local.json")}
     for file, data in files.items():
         if bad := _wrong_types(data):
-            msg = f"{file}: '{bad[0]}' has the wrong value type."
+            msg = f"{file}: '{bad[0]}' {_deny_limits(bad[0], data) or 'has the wrong value type'}."
             raise HarnessInputError(msg)
     out = EffectiveHarness(base, project)
+    for file, key in without:
+        left = _without(files[file], key)
+        if left != files[file]:
+            out.removed.append((file, key))
+        files[file] = left
     raw = dict(base.raw_settings)
     out.config = replace(base, hooks=_hooks(out, base, raw, files), raw_settings=raw)
     _rules(out, files)
@@ -277,15 +380,17 @@ def _env_and_worktree(
     for name, (text, file) in project_env.items():
         if name == PENALTY_ENV:
             env[name] = text
-            out.applied.append(Change(file, f"env.{name}", "counts, it only lowers the grade"))
+            out.applied.append(
+                Change(file, f"env.{_name(name)}", "counts, it only lowers the grade")
+            )
         elif name not in out.config.env:
             out.not_counted.append(
-                Change(file, f"env.{name}", "project env may wait for folder trust")
+                Change(file, f"env.{_name(name)}", "project env may wait for folder trust")
             )
         elif out.config.env[name] != text:
             del env[name]
             out.applied.append(
-                Change(file, f"env.{name}", "differs from home: home value not counted")
+                Change(file, f"env.{_name(name)}", "differs from home: home value not counted")
             )
     for key in _RAW_KEYS:
         for file in (LOCAL, SHARED):

@@ -230,6 +230,50 @@ class LoweringKeys(Sandbox):
                 self.load()
             self.assertNotIn("MARKER", str(caught.exception))
 
+    def test_the_deny_limit_refusal_says_what_it_is(self):
+        self.write(LOCAL, {"permissions": {"deny": ["x" * 1001]}})
+        self.refused("over 1000 characters", "more than 16 '['")
+
+    def test_env_names_are_escaped_and_shortened_in_the_report(self):
+        name = "A\x1b[31m\nB" + "z" * 200
+        self.write(SHARED, {"env": {name: "1", "DISABLE_TELEMETRY": "0"}})
+        keys = [c.key for c in self.load().applied + self.load().not_counted]
+        self.assertTrue(all("\x1b" not in k and "\n" not in k and len(k) <= 70 for k in keys))
+
+    def test_one_and_one_point_zero_are_the_same_number(self):
+        self.settings(skillListingBudgetFraction=1)
+        self.write(SHARED, {"skillListingBudgetFraction": 1.0})
+        self.assertIn("skillListingBudgetFraction", self.load().config.raw_settings)
+
+    def test_errors_carry_no_file_content_and_name_the_home_folder(self):
+        self.write(LOCAL, '{"secret-token-xyz": [}')
+        with self.assertRaises(HarnessInputError) as caught:
+            self.load()
+        self.assertIsNone(caught.exception.__context__)
+        self.assertNotIn("secret-token", str(caught.exception))
+        self.write(LOCAL, "{}")
+        (self.claude / "settings.json").write_text("[" * 100_000, encoding="utf-8")
+        self.refused(str(self.claude))
+
+    def test_the_real_settings_folder_and_the_folder_holding_a_custom_one_are_refused(self):
+        alt = self.home / "alt"
+        (alt / ".claude").mkdir(parents=True)
+        (alt / ".claude" / "settings.json").write_text("{}", encoding="utf-8")
+        for folder in (alt, self.claude / "hooks", self.claude):
+            with self.subTest(folder=folder.name), self.assertRaises(HarnessInputError):
+                load_effective(folder, home=alt / ".claude")
+
+    def test_the_settings_folder_is_never_a_project(self):
+        (self.claude / "sub").mkdir()
+        for folder in (self.claude, self.claude / "sub", self.claude / "hooks"):
+            with self.subTest(folder=folder.name):
+                self.refused("settings folder", project=folder)
+        other = self.home / "elsewhere"
+        other.mkdir()
+        (other / "settings.json").write_text("{}", encoding="utf-8")
+        with self.assertRaises(HarnessInputError):
+            load_effective(other, home=other)
+
     def test_a_deny_rule_that_would_make_the_matcher_slow_is_refused_quickly(self):
         started = time.monotonic()
         for rule in ("Read(" + "[" * 300_000 + ")", "Read(" + "x" * 1001 + ")"):
@@ -312,7 +356,8 @@ class Refusals(Sandbox):
         (self.project / ".claude" / "settings.json").symlink_to(outside)
         self.refused(".claude/settings.json", "link")
         shutil.rmtree(self.project / ".claude")
-        (self.project / ".claude").symlink_to(self.home / ".claude")
+        (self.home / "elsewhere").mkdir()
+        (self.project / ".claude").symlink_to(self.home / "elsewhere")
         self.refused("link")
 
     def test_bad_files(self):
