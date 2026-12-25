@@ -145,9 +145,9 @@ def _build_parser() -> argparse.ArgumentParser:
         "--effective",
         action="store_true",
         help="Treat PATH as one project folder (a repository root, or a folder outside any "
-        "repository) and grade the settings a Claude Code session there combines: home, shared "
-        "project and project local. Every rule, hook and mode names its source file; the report "
-        "names the file and key that weaken the grade most.",
+        "repository) and grade your home setup after this project's overrides. The report names "
+        "each applied change with file and key, what was not counted, and the change that "
+        "weakens the grade most.",
     )
     scan.add_argument(
         "--home",
@@ -337,23 +337,23 @@ def _plain_card(args: argparse.Namespace) -> Scorecard | None:
 
 
 def _effective_card(args: argparse.Namespace) -> Scorecard | None:
-    """Grade the settings a session in one project folder combines. ``None`` after an error."""
+    """Grade the home setup after one project's overrides. ``None`` after an error."""
     if args.harness_type not in ("auto", "claude-code"):
         print("error: --effective grades Claude Code settings only", file=sys.stderr)
         return None
-    home = Path(args.home).expanduser() if args.home else None
     try:
+        home = Path(args.home).expanduser() if args.home is not None else None
         policy = _resolve_policy(home or Path.home() / ".claude", args.policy_path)
         return grade_effective(
             Path(args.path).expanduser(), home, policy, credit_detected=args.credit_detected
         )
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RuntimeError) as exc:
         print(f"error: {redact_text(str(exc))}", file=sys.stderr)
         return None
 
 
 def _run_scan(args: argparse.Namespace) -> int:
-    if args.home and not args.effective:
+    if args.home is not None and not args.effective:
         print("error: --home is only used with --effective", file=sys.stderr)
         return 2
     card = _effective_card(args) if args.effective else _plain_card(args)

@@ -17,12 +17,13 @@ if TYPE_CHECKING:
 CLAIM = "your home setup's grade after this project's overrides"
 
 
+def clean(value: str) -> str:
+    """Redact, then escape what is not printable (project text must not forge output lines)."""
+    return "".join(c if c.isprintable() else f"\\u{ord(c):04x}" for c in redact_text(value))
+
+
 def _entry(entry: SourceEntry) -> dict[str, str]:
-    return {
-        "file": redact_text(entry.file),
-        "key": entry.key,
-        "text": redact_text(entry.text),
-    }
+    return {"file": clean(entry.file), "key": clean(entry.key), "text": clean(entry.text)}
 
 
 def to_dict(report: EffectiveReport) -> dict[str, Any]:
@@ -39,8 +40,8 @@ def to_dict(report: EffectiveReport) -> dict[str, Any]:
         "notes": [redact_text(note) for note in report.notes],
         "weakened_by": [
             {
-                "file": redact_text(w.file),
-                "key": w.key,
+                "file": clean(w.file),
+                "key": clean(w.key),
                 "grade_without": w.grade_without.value,
                 "score_without": round(w.score_without, 4),
             }
@@ -54,7 +55,7 @@ def weakening_line(report: EffectiveReport) -> str:
     main = report.main_weakening
     if main is None:
         return "no single project change found (removing any one alone does not raise the grade)"
-    where = f"{redact_text(main.file)} {main.key}"
+    where = f"{clean(main.file)} {clean(main.key)}"
     return f"{where}  (grade would be {main.grade_without.value} without it)"
 
 
@@ -70,9 +71,7 @@ def console_lines(report: EffectiveReport, grade: str) -> list[str]:
     for title, entries in (("Applied", report.applied), ("Not counted", report.not_counted)):
         if entries:
             out.append(f"    {title}:")
-            out.extend(
-                f"      {redact_text(e.file)} {e.key}: {redact_text(e.text)}" for e in entries
-            )
+            out.extend(f"      {clean(e.file)} {clean(e.key)}: {clean(e.text)}" for e in entries)
     if report.notes:
         out.append("    Notes:")
         out.extend(f"      {redact_text(note)}" for note in report.notes)

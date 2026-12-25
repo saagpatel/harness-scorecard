@@ -76,6 +76,9 @@ def _check_project(project: Path, home: Path) -> None:
     if not project.is_dir():
         msg = f"Project folder not found: {project}"
         raise FileNotFoundError(msg)
+    if project.name == ".claude":
+        msg = f"{project} is a .claude folder; scan the project that holds it."
+        raise HarnessInputError(msg)
     if project.samefile(home):
         msg = f"{project} is the home folder; scan one project folder inside it."
         raise HarnessInputError(msg)

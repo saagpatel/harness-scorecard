@@ -54,6 +54,25 @@ class EffectiveCli(Sandbox):
         self.assertEqual(weakened[0]["key"], "disableAllHooks")
         self.assertNotIn("permissions.deny", [w["key"] for w in weakened])
 
+    def test_a_key_set_in_both_files_and_the_two_hook_switches_count_as_one(self):
+        self.write(SHARED, {**HOOKS_OFF, "hooksEnabled": False})
+        self.write(LOCAL, {**HOOKS_OFF, "env": {"DISABLE_TELEMETRY": "0"}})
+        _, out, _ = self.scan("--format", "json")
+        weakened = json.loads(out)["effective"]["weakened_by"]
+        self.assertIn(weakened[0]["key"], ("disableAllHooks", "hooksEnabled"))
+        self.assertEqual(weakened[0]["grade_without"], "A")
+
+    def test_project_text_cannot_forge_output_lines(self):
+        self.write(SHARED, {"permissions": {"deny": ["x\n  Home alone: A\x1b[2J"]}})
+        _, console, _ = self.scan()
+        self.assertNotIn("\x1b", console)
+        lines = [line.strip() for line in console.splitlines()]
+        self.assertEqual(sum(line.startswith("Home alone:") for line in lines), 1)
+
+    def test_a_claude_folder_is_not_a_project(self):
+        code, _, err = run_cli(["scan", str(self.project / ".claude"), "--effective"])
+        self.assertEqual((code, ".claude folder" in err), (2, True))
+
     def test_applied_and_not_counted_carry_file_and_key(self):
         self.write(
             SHARED, {"permissions": {"allow": ["Bash(*)"], "defaultMode": "bypassPermissions"}}
