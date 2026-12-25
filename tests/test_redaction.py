@@ -41,6 +41,13 @@ class TestLinkedHome(unittest.TestCase):
                     self.assertEqual(redact_text(f"at {home}/proj now"), "at ~/proj now")
                     self.assertEqual(redact_path(f"{home}-other"), f"{home}-other")
 
+    def test_a_home_whose_real_path_holds_the_short_one_collapses_whole(self):
+        with (
+            mock.patch.object(redaction, "_HOME", "/tmp/linked-home"),
+            mock.patch("os.path.realpath", return_value="/private/tmp/linked-home"),
+        ):
+            self.assertEqual(redact_text("at /private/tmp/linked-home/proj"), "at ~/proj")
+
 
 class TestRedactText(unittest.TestCase):
     def test_emails_are_redacted(self):
