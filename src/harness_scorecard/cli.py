@@ -445,8 +445,9 @@ def _run_fleet(args: argparse.Namespace) -> int:
     cards: list[Scorecard] = []
     errors: list[FleetError] = []
     for raw_path in args.paths:
-        path = Path(raw_path).expanduser()
+        path = Path(raw_path)
         try:
+            path = path.expanduser()
             if args.effective:
                 home = Path(args.home).expanduser() if args.home is not None else None
                 policy = _resolve_policy(home or Path.home() / ".claude", None)

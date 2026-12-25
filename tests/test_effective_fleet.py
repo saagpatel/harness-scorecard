@@ -76,6 +76,19 @@ class FleetEffective(Sandbox):
             self.assertNotIn("MARKER", out)
             self.assertNotIn("\x1b", out)
 
+    def test_an_unknown_user_in_a_path_is_listed_as_refused_and_the_rest_is_graded(self):
+        good = self.project_named("good", {})
+        code, out, _ = self.run_fleet(["~no-such-user-x/y", good])
+        self.assertEqual(code, 2)
+        self.assertIn("Refused, not graded", out)
+        self.assertIn("(1 harness)", out)
+
+    def test_the_weakening_column_names_every_removed_file_and_key(self):
+        both = self.project_named("both", {"disableAllHooks": True}, {"hooksEnabled": False})
+        _, out, _ = self.run_fleet([both])
+        self.assertIn(".claude/settings.json disableAllHooks", out)
+        self.assertIn(".claude/settings.local.json hooksEnabled", out)
+
     def test_a_missing_project_is_an_error_not_a_free_grade(self):
         code, out, _ = self.run_fleet([self.home / "missing"])
         self.assertEqual(code, 2)

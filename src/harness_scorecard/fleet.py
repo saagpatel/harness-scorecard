@@ -14,7 +14,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from harness_scorecard.effective_render import clean
+from harness_scorecard.effective_render import clean, where_removed
 from harness_scorecard.models import Grade, grade_rank
 from harness_scorecard.redaction import redact_text
 
@@ -101,7 +101,7 @@ def _weakened_by_label(card: Scorecard) -> str:
     main = card.effective.main_weakening if card.effective else None
     if main is None:
         return "-"
-    return clean(f"{main.file} {main.key}".rstrip())
+    return where_removed(main)
 
 
 def _weakest_label(card: Scorecard) -> str:
@@ -185,6 +185,7 @@ def _harness_summary(card: Scorecard) -> dict[str, Any]:
             {
                 "file": clean(main.file),
                 "key": clean(main.key),
+                "removed": [{"file": clean(f), "key": clean(k)} for f, k in main.removed],
                 "grade_without": main.grade_without.value,
             }
             if main
