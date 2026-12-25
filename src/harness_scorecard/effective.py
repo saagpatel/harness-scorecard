@@ -20,12 +20,12 @@ Deny rules apply at once. User hooks count, although an interactive session also
 back until the trust dialog is accepted; otherwise a home folder alone could earn no hook credit.
 
 Combining (Claude Code 2.1.357, https://code.claude.com/docs/en/ settings.md and hooks.md):
-lists join and keep every source; ``env`` is resolved as described above; any other key is won whole by the
-highest of local, shared, user; project ``auto`` and ``bypassPermissions`` are ignored;
-``autoMode`` is user-only. ``disableAllHooks``: local decides when it sets it; otherwise
-``true`` in shared or user turns hooks off (a live check saw a user ``true`` beat a shared
-``false``, which the hooks page denies). ``hooksEnabled`` is not documented; the highest file
-that sets it decides, as in the existing loader. Read-only.
+lists join and keep every source; ``env`` is resolved as described above; any other key is
+won whole by the highest of local, shared, user; project ``auto`` and ``bypassPermissions``
+are ignored; ``autoMode`` is user-only. ``disableAllHooks``: local decides when it sets it;
+otherwise ``true`` in shared or user turns hooks off (a live check saw a user ``true`` beat a
+shared ``false``, which the hooks page denies). ``hooksEnabled`` is not documented; the
+highest file that sets it decides, as in the existing loader. Read-only.
 """
 
 from __future__ import annotations

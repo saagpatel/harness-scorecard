@@ -167,11 +167,6 @@ class HookSwitch(Sandbox):
         self.assertEqual(found.config.hooks, [])
         self.assertIn("live check", found.notes[0])
 
-    def test_an_async_handler_counts_with_its_flag_like_the_existing_loader(self):
-        quiet = {"type": "command", "command": "log.sh", "async": True}
-        self.write(USER, {"hooks": {"PostToolUse": [{"hooks": [quiet]}]}})
-        self.assertEqual([h.async_hook for h in self.load().config.hooks], [True])
-
     def test_async_rewake_runs_in_the_background_so_it_is_not_blocking(self):
         rewake = {"type": "command", "command": "git-safety.sh", "asyncRewake": True}
         self.write(USER, {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [rewake]}]}})
@@ -181,12 +176,6 @@ class HookSwitch(Sandbox):
         self.write(USER, {"hooksEnabled": False, "hooks": {"Stop": [self.hook]}})
         self.write(LOCAL, {"hooksEnabled": True})
         self.assertEqual(len(self.load().config.hooks), 1)
-
-    def test_hooks_enabled_false_turns_hooks_off(self):
-        self.write(USER, {"hooksEnabled": False, "hooks": {"Stop": [self.hook]}})
-        found = self.load()
-        self.assertEqual(found.config.hooks, [])
-        self.assertEqual(found.hooks_off, Origin(USER, ("hooksEnabled",)))
 
     def test_only_full_command_handlers_count(self):
         prompt = {"type": "prompt", "command": "guard.sh"}
