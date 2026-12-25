@@ -212,7 +212,8 @@ If any requested path cannot be graded, `fleet` still prints the partial report 
 ### Grade your home setup after a project's overrides
 
 ```bash
-harness-scorecard scan ~/Projects/my-app --effective [--home ~/.claude]
+harness-scorecard scan ~/Projects/my-app --effective
+harness-scorecard scan ~/Projects/my-app --effective --home ~/.claude
 ```
 
 The claim is exactly: *your home setup's grade after this project's overrides*. The home folder is

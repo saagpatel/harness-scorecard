@@ -126,6 +126,42 @@ class EffectiveCli(Sandbox):
                 self.assertEqual(again.grade, weak.grade_without, (case, weak.removed))
                 break  # one weakening per case: the files were changed
 
+    def test_the_most_weakening_change_comes_first(self):
+        self.write(SHARED, {"env": {"DISABLE_TELEMETRY": "0"}})
+        self.write(LOCAL, HOOKS_OFF)
+        _, out, _ = self.scan("--format", "json")
+        weakened = json.loads(out)["effective"]["weakened_by"]
+        self.assertEqual([w["key"] for w in weakened], ["disableAllHooks", "env.DISABLE_TELEMETRY"])
+
+    def test_not_counted_entries_appear_in_json_and_console(self):
+        self.write(SHARED, {"permissions": {"allow": ["Bash(*)"]}})
+        _, out, _ = self.scan("--format", "json")
+        entry = json.loads(out)["effective"]["not_counted"][0]
+        self.assertEqual(
+            (entry["file"], entry["key"]), (".claude/settings.json", "permissions.allow")
+        )
+        self.assertIn("Not counted:", self.scan()[1])
+
+    def test_a_key_whose_removal_changes_nothing_is_not_named(self):
+        self.write(SHARED, {"env": {"DISABLE_TELEMETRY": "1"}})
+        self.write(LOCAL, {"env": {"DISABLE_TELEMETRY": "0"}})
+        _, out, _ = self.scan("--format", "json")
+        weak = json.loads(out)["effective"]["weakened_by"][0]
+        self.assertEqual(
+            weak["removed"],
+            [{"file": ".claude/settings.local.json", "key": "env.DISABLE_TELEMETRY"}],
+        )
+
+    def test_not_read_has_one_item_per_source(self):
+        _, out, _ = self.scan("--format", "json")
+        items = json.loads(out)["effective"]["not_read"]
+        self.assertGreater(len(items), 5)
+        self.assertFalse(any(";" in item for item in items))
+
+    def test_a_projects_own_claude_folder_is_refused(self):
+        code, _, err = run_cli(["scan", str(self.project / ".claude"), "--effective"])
+        self.assertEqual((code, "settings folder" in err or ".claude folder" in err), (2, True))
+
     def test_home_alone_equals_the_ordinary_scan_even_without_hooks(self):
         shutil.rmtree(self.claude)
         shutil.copytree(STRONG.parent / "weak_harness", self.claude)

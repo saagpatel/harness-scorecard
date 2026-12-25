@@ -105,7 +105,8 @@ def _build_parser() -> argparse.ArgumentParser:
         "--badge",
         dest="badge_out",
         metavar="FILE",
-        help="Also write a flat SVG grade badge to FILE (for a repo README).",
+        help="Also write a flat SVG grade badge to FILE (for a repo README). Refused with "
+        "--effective, since a badge cannot say the grade is an effective one.",
     )
     scan.add_argument(
         "--summary",
