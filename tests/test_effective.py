@@ -207,7 +207,8 @@ class Stack(Sandbox):
         found = self.load()
         card = score_harness(found.config, ALL_CHECKS, EMPTY_POLICY)
         self.assertEqual(card.grade.value, "F")
-        self.assertEqual(found.label(found.hooks_off), ".claude/settings.json disableAllHooks")
+        self.assertEqual(found.hooks_off, Origin(SHARED, ("disableAllHooks",)))
+        self.assertEqual(found.files[SHARED], ".claude/settings.json")
 
     def test_lower_true_does_not_shine_through_a_higher_object(self):
         """A user worktree: true must not survive a local worktree object that disables it."""

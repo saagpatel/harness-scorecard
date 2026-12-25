@@ -147,10 +147,6 @@ class EffectiveHarness:
     only_if_trusted: list[tuple[Origin, str]] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
 
-    def label(self, origin: Origin) -> str:
-        """``file key`` as shown to the user."""
-        return f"{self.files[origin.source]} {'.'.join(origin.key)}"
-
 
 def _check_project(project: Path, home_dir: Path) -> None:
     """Refuse every folder that is not a repository root or a folder outside any repository."""
@@ -211,27 +207,24 @@ def _read(
     if fd is None:
         return None
     info = os.fstat(fd)
-    regular = stat.S_ISREG(info.st_mode)
-    raw = b""
-    if regular:
-        with os.fdopen(fd, "rb") as handle:
-            raw = handle.read(MAX_BYTES + 1)
-    else:
+    if not stat.S_ISREG(info.st_mode):
         os.close(fd)
-    if not regular:
         msg = f"{label}: not a regular file."
-    elif len(raw) > MAX_BYTES:
+        raise HarnessInputError(msg)
+    with os.fdopen(fd, "rb") as handle:
+        raw = handle.read(MAX_BYTES + 1)
+    if len(raw) > MAX_BYTES:
         msg = f"{label}: larger than {MAX_BYTES} bytes."
-    else:
-        try:
-            data = json.loads(raw.decode("utf-8"), parse_constant=_refuse)
-        except (ValueError, RecursionError) as exc:
-            msg = f"{label}: not valid JSON."
-            raise HarnessInputError(msg) from exc
-        if isinstance(data, dict):
-            return data, (info.st_dev, info.st_ino)
+        raise HarnessInputError(msg)
+    try:
+        data = json.loads(raw.decode("utf-8"), parse_constant=_refuse)
+    except (ValueError, RecursionError) as exc:
+        msg = f"{label}: not valid JSON."
+        raise HarnessInputError(msg) from exc
+    if not isinstance(data, dict):
         msg = f"{label}: JSON root must be an object."
-    raise HarnessInputError(msg)
+        raise HarnessInputError(msg)
+    return data, (info.st_dev, info.st_ino)
 
 
 def _get(data: dict[str, Any], key: Key) -> tuple[bool, Any]:
