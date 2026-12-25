@@ -258,11 +258,12 @@ def _rules(out: EffectiveHarness, files: dict[str, dict[str, Any]]) -> None:
     for file in (LOCAL, SHARED):  # highest first
         data = files[file]
         perms = data.get("permissions", {})
-        for rule in perms.get("deny", []):
-            if rule not in known:
-                known.add(rule)
-                deny.append(rule)
-                out.applied.append(Change(file, "permissions.deny", rule))
+        added = [r for r in dict.fromkeys(perms.get("deny", [])) if r not in known]
+        known.update(added)
+        deny += added
+        if added:  # a count only: rule text may be private and never goes into the report
+            noun = "rule" if len(added) == 1 else "rules"
+            out.applied.append(Change(file, "permissions.deny", f"{len(added)} deny {noun} added"))
         present = {
             "permissions.allow": "allow" in perms,
             "hooks": "hooks" in data,
