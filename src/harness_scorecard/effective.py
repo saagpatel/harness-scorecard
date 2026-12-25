@@ -31,10 +31,13 @@ import stat
 import sys
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from harness_scorecard.discovery import HarnessConfig, load_harness
 from harness_scorecard.parsing import HarnessInputError
+
+if TYPE_CHECKING:
+    from collections.abc import Collection
 
 SHARED, LOCAL = ".claude/settings.json", ".claude/settings.local.json"
 MAX_BYTES = 1_000_000
@@ -146,10 +149,24 @@ def _wrong_types(data: dict[str, Any]) -> list[str]:
     return [key for key, good in ok.items() if not good]
 
 
-def load_effective(project: Path | str, *, home: Path | str | None = None) -> EffectiveHarness:
+def _without(data: dict[str, Any], key: str) -> dict[str, Any]:
+    """``data`` minus one applied key (``env.NAME``, ``permissions.X`` or a top-level key)."""
+    head, _, tail = key.partition(".")
+    if head in ("env", "permissions") and tail:
+        return {**data, head: {k: v for k, v in data.get(head, {}).items() if k != tail}}
+    return {k: v for k, v in data.items() if k != key}
+
+
+def load_effective(
+    project: Path | str,
+    *,
+    home: Path | str | None = None,
+    without: Collection[tuple[str, str]] = (),
+) -> EffectiveHarness:
     """The home folder's config with the project's overrides applied.
 
-    ``home`` is the user's Claude folder (default ``~/.claude``). Raises ``FileNotFoundError``
+    ``home`` is the user's Claude folder (default ``~/.claude``). ``without`` leaves out project
+    keys, ``(file, key)`` as in ``applied``, for what-if grading. Raises ``FileNotFoundError``
     when the project or the home settings are missing, :class:`HarnessInputError` otherwise.
     """
     if sys.platform == "win32":
@@ -172,6 +189,8 @@ def load_effective(project: Path | str, *, home: Path | str | None = None) -> Ef
         if bad := _wrong_types(data):
             msg = f"{file}: '{bad[0]}' has the wrong value type."
             raise HarnessInputError(msg)
+    for file, key in without:
+        files[file] = _without(files[file], key)
     out = EffectiveHarness(base, project)
     raw = dict(base.raw_settings)
     out.config = replace(base, hooks=_hooks(out, base, raw, files), raw_settings=raw)

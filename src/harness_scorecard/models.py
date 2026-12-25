@@ -141,6 +141,44 @@ class DimensionResult:
     checks: list[CheckResult]
 
 
+@dataclass(frozen=True, slots=True)
+class SourceEntry:
+    """One project key in an effective report: the file and key, and what became of it."""
+
+    file: str
+    key: str
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class Weakening:
+    """A project change whose removal would raise the grade, and what the grade would become."""
+
+    file: str
+    key: str
+    grade_without: Grade
+    score_without: float
+
+
+@dataclass(slots=True)
+class EffectiveReport:
+    """What ``--effective`` adds to a scorecard: the home result and the project's overrides."""
+
+    claude_code_version: str
+    project: str
+    home_grade: Grade
+    home_score: float
+    applied: list[SourceEntry] = field(default_factory=list)
+    not_counted: list[SourceEntry] = field(default_factory=list)
+    not_read: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+    weakening: list[Weakening] = field(default_factory=list)  # biggest gain first
+
+    @property
+    def main_weakening(self) -> Weakening | None:
+        return self.weakening[0] if self.weakening else None
+
+
 @dataclass(slots=True)
 class Scorecard:
     """The full graded report for one harness."""
@@ -158,3 +196,5 @@ class Scorecard:
     # Transparency notes from applying an operator policy file (stale/unnecessary waivers,
     # unknown dispatcher credits). See harness_scorecard.policy.
     policy_notes: list[str] = field(default_factory=list)
+    # Set only by ``--effective``; ``None`` leaves every output exactly as before.
+    effective: EffectiveReport | None = None
