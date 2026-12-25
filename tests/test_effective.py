@@ -35,9 +35,12 @@ class Sandbox(unittest.TestCase):
         self.project = self.home / "proj"
         (self.project / ".claude").mkdir(parents=True)
         self.claude.mkdir()
-        patch = mock.patch.dict(os.environ, {"HOME": str(self.home)})
-        patch.start()
-        self.addCleanup(patch.stop)
+        for patch in (
+            mock.patch.dict(os.environ, {"HOME": str(self.home), "USERPROFILE": str(self.home)}),
+            mock.patch.object(Path, "home", return_value=self.home),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
 
     def write(self, source, data):
         path = {
@@ -158,6 +161,17 @@ class HookSwitch(Sandbox):
         self.assertEqual(found.config.hooks, [])
         self.assertIn("live check", found.notes[0])
 
+    def test_an_async_handler_counts_with_its_flag_like_the_existing_loader(self):
+        quiet = {"type": "command", "command": "log.sh", "async": True}
+        self.write(USER, {"hooks": {"PostToolUse": [{"hooks": [quiet]}]}})
+        self.assertEqual([h.async_hook for h in self.load().config.hooks], [True])
+
+    def test_hooks_enabled_false_turns_hooks_off(self):
+        self.write(USER, {"hooksEnabled": False, "hooks": {"Stop": [{"hooks": [self.hook]}]}})
+        found = self.load()
+        self.assertEqual(found.config.hooks, [])
+        self.assertEqual(found.hooks_off, Origin(USER, ("hooksEnabled",)))
+
     def test_an_explicit_false_async_flag_still_counts(self):
         plain = {"type": "command", "command": "guard.sh", "async": False}
         self.write(USER, {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [plain]}]}})
@@ -166,11 +180,10 @@ class HookSwitch(Sandbox):
     def test_only_full_command_handlers_count(self):
         prompt = {"type": "prompt", "command": "guard.sh"}
         late = {"type": "command", "command": "guard.sh", "if": "Bash(rm *)"}
-        quiet = {"type": "command", "command": "guard.sh", "async": True}
         args = {"type": "command", "command": "python3", "args": ["a.py"]}
         self.write(
             USER,
-            {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [prompt, late, quiet, args]}]}},
+            {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [prompt, late, args]}]}},
         )
         self.assertEqual(self.load().config.hooks, [])
 
@@ -205,6 +218,14 @@ class Stack(Sandbox):
         self.write(USER, {"env": {"CLAUDE_CODE_SUBAGENT_MODEL": "m", "A": "1"}})
         self.write(LOCAL, {"env": {"A": "2"}})
         self.assertEqual(self.load().config.env, {"CLAUDE_CODE_SUBAGENT_MODEL": "m", "A": "2"})
+
+    def test_hard_deny_string_gives_one_rule_per_line_with_the_user_file_as_source(self):
+        self.write(USER, {"autoMode": {"hard_deny": "a\n  b  \n\n"}})
+        found = self.load()
+        self.assertEqual(found.config.hard_deny, ["a", "b"])
+        self.assertEqual(
+            found.rule_origins[("hard_deny", "b")], [Origin(USER, ("autoMode", "hard_deny"))]
+        )
 
     def test_hard_deny_is_user_only(self):
         self.write(USER, {"autoMode": {"hard_deny": ["a"]}})
@@ -292,13 +313,18 @@ class Refusals(Sandbox):
             "permissions.deny": {"permissions": {"deny": None}},
             "permissions.allow": {"permissions": {"allow": "Read"}},
             "permissions.defaultMode": {"permissions": {"defaultMode": "yolo"}},
-            "env": {"env": {"A": 1}},
+            "env": {"env": {"A": [1]}},
             "hooks": {"hooks": {"PreToolUse": {}}},
             "worktree": {"worktree": None},
             "worktree empty": {"worktree": {}},
             "worktree enabled": {"worktree": {"enabled": "false"}},
             "skillListingBudgetFraction 50": {"skillListingBudgetFraction": 50},
             "hook group": {"hooks": {"PreToolUse": ["x"]}},
+            "hooks null handler": {"hooks": {"PreToolUse": [{"hooks": [None]}]}},
+            "hooks matcher": {"hooks": {"PreToolUse": [{"matcher": None, "hooks": []}]}},
+            "hooks command": {"hooks": {"PreToolUse": [{"hooks": [{"command": 5}]}]}},
+            "hooks list": {"hooks": {"PreToolUse": [{"hooks": {}}]}},
+            "env null": {"env": {"A": None}},
             "skillListingBudgetFraction": {"skillListingBudgetFraction": True},
             "maxSkillDescriptionChars": {"maxSkillDescriptionChars": 1.5},
             "disableAllHooks": {"disableAllHooks": None},
@@ -320,6 +346,7 @@ class Refusals(Sandbox):
         (self.project / ".claude" / "settings.json").mkdir()
         self.refused("not a regular file")
 
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "needs os.mkfifo")
     def test_fifo_in_place_of_a_file(self):
         os.mkfifo(self.project / ".claude" / "settings.local.json")
         self.refused("not a regular file")
