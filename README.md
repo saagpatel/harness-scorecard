@@ -212,22 +212,19 @@ If any requested path cannot be graded, `fleet` still prints the partial report 
 ### Grade your home setup after a project's overrides
 
 ```bash
-harness-scorecard scan ~/Projects/my-app --effective          # home is ~/.claude
-harness-scorecard scan ~/Projects/my-app --effective --home ~/.claude
+harness-scorecard scan ~/Projects/my-app --effective [--home ~/.claude]
 ```
 
 The claim is exactly: *your home setup's grade after this project's overrides*. The home folder is
-graded by the ordinary scan. `--effective` then applies only what the project's
-`.claude/settings.json` and `.claude/settings.local.json` change: hooks switched off, added deny
-rules, a permission mode, and a differing `env`, `worktree` or skill-catalog value (which removes
-the home credit for that key). Project `permissions.allow`, hooks and `autoMode`, project `auto`
-and `bypassPermissions`, and new env names are listed as not counted; a project never raises the
-grade except by adding deny rules. The report names the file and key of each applied change and
-the one that weakens the grade most. Known limits of the ordinary scan apply here too, and the
-report lists what was not read: organization and command-line settings, plugins, environment
-variables, trust state, and whether the local file is tracked by git. The project must be a
-repository root or outside any repository, not the home folder; project settings files must be
-plain files (not links). `--summary` carries the same claim and the weakening line; `--badge` is refused with `--effective`, since a badge cannot say the grade is an effective one. Not supported on Windows yet.
+graded by the ordinary scan; `--effective` applies only what the project's `.claude/settings.json`
+and `.claude/settings.local.json` change: hooks switched off, added deny rules, a permission mode,
+and a differing `env`, `worktree` or skill-catalog value (which removes the home credit for that
+key). Project allow rules, hooks, `autoMode`, project `auto` and `bypassPermissions`, and new env
+names are listed as not counted; a project never raises the grade except by adding deny rules. The
+report names every file and key it applied or removed, the change that weakens the grade most,
+and what was not read (organization and command-line settings, plugins, environment variables,
+trust state). Known limits of the ordinary scan apply too. The project must be a repository root
+or outside any repository. Not supported on Windows yet.
 
 `harness-scorecard fleet ~/Projects/*/ --effective` does this for many projects at once, worst
 first, with the main weakening file and key per project. A folder the loader refuses is listed

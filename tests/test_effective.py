@@ -255,6 +255,14 @@ class LoweringKeys(Sandbox):
         (self.claude / "settings.json").write_text("[" * 100_000, encoding="utf-8")
         self.refused(str(self.claude))
 
+    def test_the_real_settings_folder_and_the_folder_holding_a_custom_one_are_refused(self):
+        alt = self.home / "alt"
+        (alt / ".claude").mkdir(parents=True)
+        (alt / ".claude" / "settings.json").write_text("{}", encoding="utf-8")
+        for folder in (alt, self.claude / "hooks", self.claude):
+            with self.subTest(folder=folder.name), self.assertRaises(HarnessInputError):
+                load_effective(folder, home=alt / ".claude")
+
     def test_the_settings_folder_is_never_a_project(self):
         (self.claude / "sub").mkdir()
         for folder in (self.claude, self.claude / "sub", self.claude / "hooks"):
@@ -348,7 +356,8 @@ class Refusals(Sandbox):
         (self.project / ".claude" / "settings.json").symlink_to(outside)
         self.refused(".claude/settings.json", "link")
         shutil.rmtree(self.project / ".claude")
-        (self.project / ".claude").symlink_to(self.home / ".claude")
+        (self.home / "elsewhere").mkdir()
+        (self.project / ".claude").symlink_to(self.home / "elsewhere")
         self.refused("link")
 
     def test_bad_files(self):
