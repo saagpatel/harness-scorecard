@@ -7,17 +7,20 @@ project's two settings files change about that result, and lists what it did not
   that sets the key decides). A project never turns hooks back on.
 * ``permissions.deny`` rules are added. ``permissions.defaultMode`` is applied unless it is
   ``auto`` or ``bypassPermissions`` (ignored from project files) or home is already bypass.
-* ``env`` and ``worktree``: a project value that differs from home removes the home credit (the
-  checks read env names and ``worktree``). ``CLAUDE_CODE_SUBAGENT_MODEL`` always counts.
-* Anything else under ``permissions.allow``, ``hooks``, ``autoMode``, new ``env`` names or
-  ``worktree`` is listed as not counted. A project never raises the grade except by deny rules.
+* ``env``, ``worktree`` and the two skill-catalog keys: a project value that differs from home
+  removes the home credit (the checks read env names and these keys). The variable
+  ``CLAUDE_CODE_SUBAGENT_MODEL`` always counts.
+* A project value for ``permissions.allow``, ``hooks``, ``autoMode``, or for an ``env`` name or
+  key that home does not set, is listed as not counted. A project never raises the grade
+  except by adding deny rules.
 
 Project files must be plain files (not links, at most 1 MB, a JSON object, right types under the
-keys above) or ``HarnessInputError`` names the file and key. The project must exist, be a
-repository root (a real ``.git`` folder) or lie outside any repository, and not be the home
-folder. Not supported on Windows. Not read: organization and command-line settings, plugins,
-environment variables, trust state, and whatever the ordinary scan does not read; its known
-limits apply here. Claude Code 2.1.357, https://code.claude.com/docs/en/settings.md. Read-only.
+keys it applies) or ``HarnessInputError`` names the file and key. The project must exist, be a
+repository root (a real ``.git`` folder) or lie outside any repository (one rooted at the home
+folder does not count), and not be the home folder. Not supported on Windows. Not read:
+organization and command-line settings, plugins, environment variables, trust state, and
+whatever the ordinary scan does not read; its known limits apply here. Claude Code 2.1.357,
+https://code.claude.com/docs/en/settings.md. Read-only.
 """
 
 from __future__ import annotations
@@ -38,9 +41,10 @@ MAX_BYTES = 1_000_000
 PENALTY_ENV = "CLAUDE_CODE_SUBAGENT_MODEL"
 _MODES = ("default", "manual", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions")
 CLAUDE_CODE_VERSION = "2.1.357"
+_RAW_KEYS = ("worktree", "skillListingBudgetFraction", "maxSkillDescriptionChars")
 _NOT_COUNTED = {
-    "permissions.allow": "allow rules wait for folder trust",
-    "hooks": "project hooks wait for folder trust",
+    "permissions.allow": "allow rules may wait for folder trust",
+    "hooks": "project hooks may wait for folder trust",
     "autoMode": "autoMode counts from user settings only",
 }
 
@@ -152,9 +156,16 @@ def load_effective(project: Path | str, *, home: Path | str | None = None) -> Ef
         msg = "--effective is not supported on Windows yet."
         raise HarnessInputError(msg)
     user_home = Path.home()
-    home_dir = Path(home).expanduser() if home is not None else user_home / ".claude"
-    project = Path(project).expanduser().resolve(strict=True)
-    _check_project(project, user_home.resolve())
+    home_dir = Path(home) if home is not None else user_home / ".claude"
+    try:
+        project = Path(project).expanduser().resolve(strict=True)
+        _check_project(project, user_home.resolve())
+        home_dir = home_dir.expanduser()
+    except (OSError, RuntimeError, ValueError) as exc:
+        if isinstance(exc, FileNotFoundError | HarnessInputError):
+            raise
+        msg = f"Cannot resolve the folders: {exc}"
+        raise HarnessInputError(msg) from exc
     base = load_harness(home_dir)
     files = {SHARED: _read(project, "settings.json"), LOCAL: _read(project, "settings.local.json")}
     for file, data in files.items():
@@ -181,7 +192,7 @@ def _hooks(
                     hooks, raw["disableAllHooks"] = [], True
                     out.applied.append(Change(file, key, "hooks off"))
                 break
-    if raw.get("disableAllHooks") is True and any(
+    if base.raw_settings.get("disableAllHooks") is True and any(
         f.get("disableAllHooks") is False for f in files.values()
     ):
         out.notes.append(
@@ -240,18 +251,19 @@ def _env_and_worktree(
             env[name] = text
             out.applied.append(Change(file, f"env.{name}", "counts, it only lowers the grade"))
         elif name not in out.config.env:
-            out.not_counted.append(Change(file, f"env.{name}", "project env waits for trust"))
+            out.not_counted.append(
+                Change(file, f"env.{name}", "project env may wait for folder trust")
+            )
         elif out.config.env[name] != text:
             del env[name]
             out.applied.append(Change(file, f"env.{name}", "differs from home: credit removed"))
-    for file in (LOCAL, SHARED):
-        if "worktree" in files[file]:  # the highest file that sets it decides
-            if "worktree" not in raw:
-                out.not_counted.append(
-                    Change(file, "worktree", "a project worktree is not counted")
-                )
-            elif raw["worktree"] != files[file]["worktree"]:
-                del raw["worktree"]
-                out.applied.append(Change(file, "worktree", "differs from home: credit removed"))
-            break
+    for key in _RAW_KEYS:
+        for file in (LOCAL, SHARED):
+            if key in files[file]:  # the highest file that sets it decides
+                if key not in raw:
+                    out.not_counted.append(Change(file, key, "a project value is not counted"))
+                elif raw[key] != files[file][key]:
+                    del raw[key]
+                    out.applied.append(Change(file, key, "differs from home: credit removed"))
+                break
     out.config = replace(out.config, env=env)

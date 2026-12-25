@@ -139,7 +139,7 @@ class Samples(Sandbox):
         )
 
     def test_6_project_hooks_do_not_join_they_are_listed_as_not_counted(self):
-        """hooks.md: settings hooks wait for folder trust, so a project hook earns nothing."""
+        """hooks.md: a project hook may wait for folder trust, so it earns nothing."""
         hook = {"matcher": "Bash", "hooks": [{"type": "command", "command": "extra.sh"}]}
         self.write(LOCAL, {"hooks": {"PreToolUse": [hook]}})
         found = self.load()
@@ -156,7 +156,7 @@ class Samples(Sandbox):
 
 @unittest.skipIf(sys.platform == "win32", "not supported on Windows")
 class LoweringKeys(Sandbox):
-    """The keys the checks read that a project could lower: env names and worktree."""
+    """The keys the checks read that a project could lower: env names, worktree, skill keys."""
 
     def test_env_differing_text_removes_credit_and_three_sources_restore_it(self):
         self.settings(
@@ -180,6 +180,17 @@ class LoweringKeys(Sandbox):
             },
         )
         self.assertEqual([c.key for c in found.not_counted], ["env.X"])
+
+    def test_skill_catalog_keys_follow_the_same_rule(self):
+        self.write(SHARED, {"skillListingBudgetFraction": 1.0})
+        found = self.load()
+        self.assertNotIn("skillListingBudgetFraction", found.config.raw_settings)
+        self.assertEqual(found.applied[0].key, "skillListingBudgetFraction")
+
+    def test_unusable_paths_are_refused_not_crashes(self):
+        for bad in ("a\0b", "~no-such-user-x/y", str(self.home / "proj" / ".claude" / "x" / "y")):
+            with self.subTest(bad=bad), self.assertRaises((HarnessInputError, FileNotFoundError)):
+                load_effective(bad)
 
     def test_worktree_can_be_lowered_but_not_added(self):
         self.settings(worktree={"enabled": True})
