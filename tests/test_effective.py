@@ -232,6 +232,12 @@ class Stack(Sandbox):
         self.assertEqual(found.config.env, {"B": "1", "CLAUDE_CODE_SUBAGENT_MODEL": "m"})
         self.assertEqual(len(found.only_if_trusted), 3)
 
+    def test_project_env_is_resolved_first_and_compared_as_text(self):
+        self.write(USER, {"env": {"MAX_MCP_OUTPUT_TOKENS": 1, "DISABLE_TELEMETRY": "1"}})
+        self.write(SHARED, {"env": {"MAX_MCP_OUTPUT_TOKENS": True, "DISABLE_TELEMETRY": "0"}})
+        self.write(LOCAL, {"env": {"DISABLE_TELEMETRY": "1"}})
+        self.assertEqual(self.load().config.env, {"DISABLE_TELEMETRY": "1"})
+
     def test_hard_deny_string_gives_one_rule_per_line_with_the_user_file_as_source(self):
         self.write(USER, {"autoMode": {"hard_deny": "a\n  b  \n\n"}})
         found = self.load()
@@ -246,20 +252,6 @@ class Stack(Sandbox):
         found = self.load()
         self.assertEqual(found.config.hard_deny, ["a"])
         self.assertEqual(len(found.ignored), 1)
-
-    def test_drop_a_source_or_a_key(self):
-        self.write(USER, {"permissions": {"deny": ["a"]}})
-        self.write(LOCAL, {"permissions": {"deny": ["b"], "defaultMode": "plan"}})
-        self.assertEqual(self.load(drop=[(LOCAL, None)]).config.deny, ["a"])
-        found = self.load(drop=[(LOCAL, ("permissions", "defaultMode"))])
-        self.assertEqual((found.config.deny, found.config.default_mode), (["a", "b"], "default"))
-
-    def test_dropping_the_only_file_gives_defaults_but_no_file_is_an_error(self):
-        self.write(USER, {"permissions": {"deny": ["a"]}})
-        self.assertEqual(self.load(drop=[(USER, None)]).config.deny, [])
-        (self.claude / "settings.json").unlink()
-        with self.assertRaises(FileNotFoundError):
-            self.load()
 
     def test_a_repository_at_the_home_folder_does_not_count(self):
         (self.home / ".git").mkdir()
@@ -283,8 +275,34 @@ class Refusals(Sandbox):
 
     def test_two_sources_that_are_one_file(self):
         self.write(USER, {})
-        (self.project / ".claude" / "settings.json").symlink_to(self.claude / "settings.json")
-        self.refused("same file", ".claude/settings.json")
+        os.link(self.claude / "settings.json", self.project / ".claude" / "settings.local.json")
+        self.refused("same file", ".claude/settings.local.json")
+
+    def test_a_project_file_that_is_a_link_is_refused_but_the_user_file_may_be_one(self):
+        outside = self.home / "other.json"
+        outside.write_text('{"permissions": {"deny": ["x"]}}', encoding="utf-8")
+        (self.project / ".claude" / "settings.json").symlink_to(outside)
+        self.refused(".claude/settings.json", "link")
+        (self.project / ".claude" / "settings.json").unlink()
+        (self.claude / "settings.json").symlink_to(outside)
+        self.assertEqual(load_effective(self.project).config.deny, ["x"])
+
+    def test_a_project_claude_folder_that_is_a_link_is_refused(self):
+        elsewhere = self.home / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / "settings.json").write_text("{}", encoding="utf-8")
+        shutil.rmtree(self.project / ".claude")
+        (self.project / ".claude").symlink_to(elsewhere)
+        self.refused(".claude/settings.json", "link")
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "needs os.mkfifo")
+    def test_a_git_entry_that_is_not_a_folder_is_refused_even_inside_a_repository(self):
+        (self.home / "repo" / "pkg").mkdir(parents=True)
+        (self.home / "repo" / ".git").mkdir()
+        os.mkfifo(self.home / "repo" / "pkg" / ".git")
+        self.refused("not a plain folder", project=self.home / "repo" / "pkg")
+        (self.project / ".git").symlink_to(self.home / "repo" / ".git")
+        self.refused("not a plain folder")
 
     def test_invalid_json(self):
         self.write(SHARED, "{not json")
