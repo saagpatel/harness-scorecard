@@ -229,6 +229,10 @@ variables, trust state, and whether the local file is tracked by git. The projec
 repository root or outside any repository, not the home folder; project settings files must be
 plain files (not links). Not supported on Windows yet.
 
+`harness-scorecard fleet ~/Projects/*/ --effective` does this for many projects at once, worst
+first, with the main weakening file and key per project. A folder the loader refuses is listed
+with its reason, not graded.
+
 ### Audit your own stated guarantees
 
 The rubric grades against *our* expectations. `claims` grades against *yours*: it parses

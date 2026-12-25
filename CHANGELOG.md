@@ -12,6 +12,8 @@ All notable changes to Harness Scorecard are documented here. The format follows
   skill-catalog key that differs from home. The report names every applied change with file and
   key, the most weakening one, what was not counted, and what was not read. Output without the
   option is unchanged.
+- `fleet --effective` grades several projects the same way, worst first, with the main weakening
+  file and key for each. A folder the loader refuses is listed with its reason and is not graded.
 
 ## [1.14.0] - 2026-12-24
 

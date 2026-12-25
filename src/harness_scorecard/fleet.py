@@ -38,6 +38,8 @@ class FleetReport:
 
     cards: list[Scorecard]
     errors: list[FleetError] = field(default_factory=list)
+    # Set by ``fleet --effective``: projects graded on their combined settings, ranked worst first.
+    effective: bool = False
 
 
 def grade_distribution(cards: list[Scorecard]) -> dict[Grade, int]:
@@ -89,6 +91,18 @@ def worst_offender(cards: list[Scorecard]) -> Scorecard | None:
     return min(cards, key=lambda card: (grade_rank(card.grade), card.overall_score))
 
 
+def rank_worst_first(cards: list[Scorecard]) -> list[Scorecard]:
+    """Worst grade first; within a grade, lowest score first; then by path for a stable order."""
+    return sorted(cards, key=lambda c: (grade_rank(c.grade), c.overall_score, c.harness_path))
+
+
+def _weakened_by_label(card: Scorecard) -> str:
+    main = card.effective.main_weakening if card.effective else None
+    if main is None:
+        return "-"
+    return redact_text(f"{main.file} {main.key}".rstrip())
+
+
 def _weakest_label(card: Scorecard) -> str:
     weakest = _card_weakest_dimension(card)
     if weakest is None or weakest.score >= 1.0:
@@ -121,16 +135,32 @@ def render_fleet_console(report: FleetReport) -> str:
         )
     out.append("")
 
-    out.append(f"  {'GRADE':<6} {'SCORE':<6} {'TYPE':<12} {'WEAKEST':<10} HARNESS")
-    out.extend(
-        f"  {card.grade.value:<6} {card.overall_score:<6.2f} {card.harness_type:<12} "
-        f"{_weakest_label(card):<10} {redact_text(card.harness_path)}"
-        for card in cards
-    )
+    if report.effective:
+        out.append(f"  {'GRADE':<6} {'SCORE':<6} {'WEAKEST':<10} {'WEAKENED BY':<44} PROJECT")
+        out.extend(
+            f"  {card.grade.value:<6} {card.overall_score:<6.2f} {_weakest_label(card):<10} "
+            f"{_weakened_by_label(card):<44} {redact_text(card.harness_path)}"
+            for card in cards
+        )
+        out.append("")
+        out.append("  Worst first. Settings combined: home, shared project, project local.")
+        notes = cards[0].effective.not_read if cards and cards[0].effective else []
+        out.append("  Not read: " + "; ".join(notes))
+    else:
+        out.append(f"  {'GRADE':<6} {'SCORE':<6} {'TYPE':<12} {'WEAKEST':<10} HARNESS")
+        out.extend(
+            f"  {card.grade.value:<6} {card.overall_score:<6.2f} {card.harness_type:<12} "
+            f"{_weakest_label(card):<10} {redact_text(card.harness_path)}"
+            for card in cards
+        )
 
     if report.errors:
         out.append("")
-        out.append("  Skipped (no gradable harness):")
+        out.append(
+            "  Refused, not graded (fix the folder or the file named):"
+            if report.effective
+            else "  Skipped (no gradable harness):"
+        )
         out.extend(
             f"    - {redact_text(err.path)}: {redact_text(err.message)}" for err in report.errors
         )
@@ -139,7 +169,7 @@ def render_fleet_console(report: FleetReport) -> str:
 
 def _harness_summary(card: Scorecard) -> dict[str, Any]:
     weakest = _card_weakest_dimension(card)
-    return {
+    summary: dict[str, Any] = {
         "path": redact_text(card.harness_path),
         "harness_type": card.harness_type,
         "grade": card.grade.value,
@@ -148,13 +178,25 @@ def _harness_summary(card: Scorecard) -> dict[str, Any]:
             {"id": weakest.id, "score": round(weakest.score, 4)} if weakest else None
         ),
     }
+    if card.effective is not None:
+        main = card.effective.main_weakening
+        summary["weakened_by"] = (
+            {
+                "file": redact_text(main.file),
+                "key": main.key,
+                "grade_without": main.grade_without.value,
+            }
+            if main
+            else None
+        )
+    return summary
 
 
 def to_fleet_dict(report: FleetReport) -> dict[str, Any]:
     """A JSON-serializable, redacted view of the fleet report."""
     weakest = fleet_weakest_dimension(report.cards)
     worst = worst_offender(report.cards)
-    return {
+    data: dict[str, Any] = {
         "harness_count": len(report.cards),
         "grades": {grade.value: count for grade, count in grade_distribution(report.cards).items()},
         "weakest_dimension": (
@@ -177,6 +219,9 @@ def to_fleet_dict(report: FleetReport) -> dict[str, Any]:
             for err in report.errors
         ],
     }
+    if report.effective:
+        data["effective"] = True
+    return data
 
 
 def render_fleet_json(report: FleetReport) -> str:
