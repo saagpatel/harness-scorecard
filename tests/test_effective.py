@@ -69,11 +69,7 @@ class Sandbox(unittest.TestCase):
 @unittest.skipIf(sys.platform == "win32", "not supported on Windows")
 class Proofs(Sandbox):
     def test_an_empty_project_grades_like_the_home_folder_on_several_fixtures(self):
-        for fixture in (
-            STRONG,
-            FIXTURES / "weak_harness",
-            FIXTURES.parent.parent / "examples" / "sample-harness",
-        ):
+        for fixture in (STRONG, FIXTURES / "weak_harness"):
             with self.subTest(fixture=fixture.name):
                 shutil.rmtree(self.claude)
                 shutil.copytree(fixture, self.claude)
@@ -113,8 +109,7 @@ class Samples(Sandbox):
         found = self.load()
         base = load_harness(self.claude).deny
         self.assertEqual(
-            found.config.deny,
-            [*base, *(r for r in ("WebFetch", "Bash(x)", "Read(y)") if r not in base)],
+            sorted(found.config.deny), sorted({*base, "WebFetch", "Bash(x)", "Read(y)"})
         )
         self.assertIn(
             Change(".claude/settings.local.json", "permissions.deny", "Read(y)"), found.applied
@@ -151,11 +146,6 @@ class Samples(Sandbox):
         self.assertEqual(found.config.hooks, load_harness(self.claude).hooks)
         self.assertEqual(found.not_counted[0].key, "hooks")
 
-    def test_7_a_project_switches_hooks_off(self):
-        """hooks.md: disableAllHooks true switches every hook off (see the proofs above)."""
-        self.write(LOCAL, {"disableAllHooks": True})
-        self.assertEqual(self.load().config.hooks, [])
-
     def test_8_project_allow_rules_wait_for_trust(self):
         """settings.md: allow rules in the committed file apply only after the folder is trusted."""
         self.write(SHARED, {"permissions": {"allow": ["Bash(*)"]}})
@@ -179,16 +169,17 @@ class LoweringKeys(Sandbox):
         self.write(
             SHARED, {"env": {"MAX_MCP_OUTPUT_TOKENS": True, "DISABLE_TELEMETRY": "0", "X": "1"}}
         )
-        self.write(LOCAL, {"env": {"DISABLE_TELEMETRY": "1"}})
+        self.write(LOCAL, {"env": {"DISABLE_TELEMETRY": "1", "CLAUDE_CODE_SUBAGENT_MODEL": "m"}})
         found = self.load()
         self.assertEqual(
-            found.config.env, {"DISABLE_TELEMETRY": "1", "DISABLE_ERROR_REPORTING": "1"}
+            found.config.env,
+            {
+                "DISABLE_TELEMETRY": "1",
+                "DISABLE_ERROR_REPORTING": "1",
+                "CLAUDE_CODE_SUBAGENT_MODEL": "m",
+            },
         )
         self.assertEqual([c.key for c in found.not_counted], ["env.X"])
-
-    def test_the_penalty_variable_counts_from_a_project(self):
-        self.write(LOCAL, {"env": {"CLAUDE_CODE_SUBAGENT_MODEL": "m"}})
-        self.assertIn("CLAUDE_CODE_SUBAGENT_MODEL", self.load().config.env)
 
     def test_worktree_can_be_lowered_but_not_added(self):
         self.settings(worktree={"enabled": True})

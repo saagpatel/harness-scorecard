@@ -3,23 +3,21 @@
 The home folder is graded by the existing loader, untouched. This module only applies what a
 project's two settings files change about that result, and lists what it did not count:
 
-* ``disableAllHooks: true`` or ``hooksEnabled: false`` turns hooks off. The highest project file
-  that sets the key decides (local, then shared). A project never turns hooks back on.
-* ``permissions.deny`` rules are added (deny rules apply at once). ``permissions.defaultMode``
-  is applied unless it is ``auto`` or ``bypassPermissions`` (ignored from project files) or the
-  home mode is already bypass (a project mode could then only raise the grade).
-* ``env`` and ``worktree``: a project value that differs from home removes the home credit for
-  that name (the checks read env names and ``worktree``). ``CLAUDE_CODE_SUBAGENT_MODEL`` counts.
-* Everything else a project sets under ``permissions.allow``, ``hooks``, ``autoMode`` or
-  ``worktree`` and new ``env`` names is listed as not counted and never raises the grade.
+* ``disableAllHooks: true`` or ``hooksEnabled: false`` turns hooks off (the highest project file
+  that sets the key decides). A project never turns hooks back on.
+* ``permissions.deny`` rules are added. ``permissions.defaultMode`` is applied unless it is
+  ``auto`` or ``bypassPermissions`` (ignored from project files) or home is already bypass.
+* ``env`` and ``worktree``: a project value that differs from home removes the home credit (the
+  checks read env names and ``worktree``). ``CLAUDE_CODE_SUBAGENT_MODEL`` always counts.
+* Anything else under ``permissions.allow``, ``hooks``, ``autoMode``, new ``env`` names or
+  ``worktree`` is listed as not counted. A project never raises the grade except by deny rules.
 
-Project files are read as plain files: not links, not inside a linked ``.claude``, at most 1 MB,
-a JSON object, right types under the keys above, otherwise ``HarnessInputError`` naming the
-file and key. The project must exist and be a repository root (a real ``.git`` folder) or lie
-outside any repository, and must not be the home folder. Not supported on Windows. Not read:
-organization and command-line settings, plugins, environment variables, trust state, git
-tracking of the local file, and anything the ordinary scan does not read. Claude Code 2.1.357
-(https://code.claude.com/docs/en/settings.md, hooks.md). Read-only.
+Project files must be plain files (not links, at most 1 MB, a JSON object, right types under the
+keys above) or ``HarnessInputError`` names the file and key. The project must exist, be a
+repository root (a real ``.git`` folder) or lie outside any repository, and not be the home
+folder. Not supported on Windows. Not read: organization and command-line settings, plugins,
+environment variables, trust state, and whatever the ordinary scan does not read; its known
+limits apply here. Claude Code 2.1.357, https://code.claude.com/docs/en/settings.md. Read-only.
 """
 
 from __future__ import annotations
@@ -40,8 +38,8 @@ MAX_BYTES = 1_000_000
 PENALTY_ENV = "CLAUDE_CODE_SUBAGENT_MODEL"
 _MODES = ("default", "manual", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions")
 CLAUDE_CODE_VERSION = "2.1.357"
-_NOT_COUNTED = {  # key -> reason; "allow" is under permissions, the others are top level
-    "allow": "allow rules wait for folder trust",
+_NOT_COUNTED = {
+    "permissions.allow": "allow rules wait for folder trust",
     "hooks": "project hooks wait for folder trust",
     "autoMode": "autoMode counts from user settings only",
 }
@@ -196,41 +194,35 @@ def _hooks(
 
 def _rules(out: EffectiveHarness, files: dict[str, dict[str, Any]]) -> None:
     """Add deny rules, apply a project mode, and list what is not counted."""
-    deny = list(out.config.deny)
-    mode = out.config.default_mode
-    decided = False
-    for file in (LOCAL, SHARED):
-        data, perms = files[file], files[file].get("permissions", {})
-        deny += [r for r in perms.get("deny", []) if r not in deny]
-        out.applied += [
-            Change(file, "permissions.deny", r)
-            for r in perms.get("deny", [])
-            if r not in out.config.deny
-        ]
-        for key, why in _NOT_COUNTED.items():
-            if key in (perms if key == "allow" else data):
-                out.not_counted.append(
-                    Change(file, "permissions.allow" if key == "allow" else key, why)
-                )
+    cfg = out.config
+    deny, mode, decided = list(cfg.deny), cfg.default_mode, False
+    for file in (LOCAL, SHARED):  # highest first
+        data = files[file]
+        perms = data.get("permissions", {})
+        for rule in perms.get("deny", []):
+            if rule not in deny:
+                deny.append(rule)
+                out.applied.append(Change(file, "permissions.deny", rule))
+        present = {
+            "permissions.allow": "allow" in perms,
+            "hooks": "hooks" in data,
+            "autoMode": "autoMode" in data,
+        }
+        out.not_counted += [Change(file, k, _NOT_COUNTED[k]) for k, here in present.items() if here]
         value = perms.get("defaultMode")
         if value is None or decided:
             continue
+        key = "permissions.defaultMode"
         if value in ("auto", "bypassPermissions"):
+            out.not_counted.append(Change(file, key, f"{value} is ignored from project files"))
+        elif cfg.is_bypass:
             out.not_counted.append(
-                Change(file, "permissions.defaultMode", f"{value} is ignored from project files")
-            )
-        elif out.config.is_bypass:
-            out.not_counted.append(
-                Change(
-                    file,
-                    "permissions.defaultMode",
-                    "home mode is bypass; a project mode could only raise the grade",
-                )
+                Change(file, key, "home mode is bypass: a project mode could only raise the grade")
             )
         else:
             mode, decided = value, True
-            out.applied.append(Change(file, "permissions.defaultMode", value))
-    out.config = replace(out.config, deny=deny, default_mode=mode)
+            out.applied.append(Change(file, key, value))
+    out.config = replace(cfg, deny=deny, default_mode=mode)
 
 
 def _env_and_worktree(
