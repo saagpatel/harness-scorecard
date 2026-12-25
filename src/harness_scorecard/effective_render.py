@@ -69,7 +69,7 @@ def weakening_line(report: EffectiveReport) -> str:
     """One line naming the main weakening source, or saying there is none."""
     main = report.main_weakening
     if main is None:
-        return "no single source explains the grade (removing any one alone does not raise it)"
+        return "no single source found (removing any one alone does not raise the grade)"
     where = f"{redact_text(main.file)} {main.key}".rstrip()
     return f"{where}  (grade would be {main.grade_without.value} without it)"
 

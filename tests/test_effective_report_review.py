@@ -33,7 +33,7 @@ class TestReportReview(unittest.TestCase):
             (tmp / "home" / "settings.json").write_text("{}", encoding="utf-8")
             card = grade_effective(tmp / "repo", tmp / "home")
         line = weakening_line(card.effective)
-        self.assertIn("explains", line)
+        self.assertIn("no single source found", line)
         self.assertNotIn("weakens", line)
 
 
