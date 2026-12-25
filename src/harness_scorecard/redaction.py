@@ -56,12 +56,13 @@ def redact_path(path: str) -> str:
 def _redact_home(text: str) -> str:
     """Collapse the home dir to ``~`` wherever it appears in free text, not just as a prefix.
 
-    The negative lookahead ``(?![\\w.-])`` requires the next character after the home prefix to
-    be a path separator or boundary, so a sibling user (``/Users/alexandra`` vs home
-    ``/Users/alex``) is left untouched. ``_HOME`` is read at call time so tests can monkeypatch it.
+    The negative lookahead requires a path separator or boundary after the home prefix, so a
+    sibling user (``/Users/alexandra`` or ``/Users/alex.old`` vs home ``/Users/alex``) is left
+    untouched. A full stop that ends a sentence is a boundary. ``_HOME`` is read at call time so
+    tests can monkeypatch it.
     """
     for home in _homes(_HOME):
-        text = re.sub(re.escape(home) + r"(?![\w.-])", "~", text)
+        text = re.sub(re.escape(home) + r"(?![\w-]|\.+[\w-])", "~", text)
     return text
 
 

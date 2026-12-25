@@ -23,13 +23,20 @@ All notable changes to Harness Scorecard are documented here. The format follows
 - **Read and Edit deny paths are anchored as Claude Code documents them. Your grade may change.**
   `/Users/alex/.ssh/**` is relative to the settings source, not absolute, and no longer counts as
   protecting the home folder in HS-D1-01, HS-D1-04, HS-D1-06 and the claims audit (HS-D5-04). Nor
-  do `$HOME/...`, `**/.ssh/**` or, for `.env` files, `/**/.env*`. The absolute form
-  `//Users/alex/.ssh/**` now counts, as do `//**/.env*` and a bare `.env*`. Write `~/.ssh/**` or
-  `//Users/alex/.ssh/**`. Codex grading is unchanged.
+  do `$HOME/...` and `${HOME}/...`. In HS-D1-01 `**/.ssh/**` no longer counts for a home folder,
+  nor `/**/.env*` in the scanned folder for `.env` files, and `*` no longer spans folders. The
+  absolute form `//Users/alex/.ssh/**` now counts there, as do `//**/.env*`, a bare `.env*` and a folder without
+  a wildcard (`~/.ssh`). An absolute rule must reach the scanned home when that is known. Write
+  `~/.ssh/**` or `//Users/alex/.ssh/**`. Codex grading is unchanged.
 - **`hooksEnabled: false` no longer turns hooks off for a Claude Code harness.** It is not a Claude
   Code setting; `disableAllHooks` is.
+- **`NaN` and `Infinity` in a settings file or `hooks.json` are refused (exit 2) in every scan.**
+  They are not JSON, but such a file used to be graded, and `NaN` could even raise the score. This
+  holds for Claude Code and Codex folders.
+- A `Read(!...)` or `Edit(!...)` deny rule, which only takes paths out of other rules, no longer
+  passes HS-D1-04 or HS-D1-06 or backs a claim.
 - Reports shorten the home folder to `~` also when `HOME` is a symbolic link and the path is
-  given or resolved under its real location.
+  given or resolved under its real location, and when a full stop follows the path.
 
 Rubric version: **1.9.1**. No checks or weights were added or changed.
 

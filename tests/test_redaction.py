@@ -98,6 +98,17 @@ class TestRedactTextHomePaths(unittest.TestCase):
         out = redact_text("config lives under /Users/alex/.claude/settings.json today")
         self.assertEqual(out, "config lives under ~/.claude/settings.json today")
 
+    def test_a_full_stop_after_the_home_path_does_not_hide_it(self):
+        for text, want in (
+            ("found at /Users/alex. The", "found at ~. The"),
+            ("found at /Users/alex.", "found at ~."),
+            ("see /Users/alex...", "see ~..."),
+            ("see /Users/alex.old/x", "see /Users/alex.old/x"),
+            ("see /Users/alex-2/x", "see /Users/alex-2/x"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(redact_text(text), want)
+
     def test_embedded_sibling_user_is_preserved(self):
         out = redact_text("see /Users/alexandra/.claude for the other config")
         self.assertEqual(out, "see /Users/alexandra/.claude for the other config")

@@ -8,6 +8,7 @@ bad file can't blank the whole grade.
 from __future__ import annotations
 
 import fnmatch
+import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -49,6 +50,8 @@ class HarnessConfig:
     skill_dirs: list[str]
     has_claude_md: bool
     raw_settings: dict[str, Any] = field(default_factory=dict)
+    # Deny rules from a project's files (``--effective``): their ``/path`` starts in the project.
+    project_deny: list[str] = field(default_factory=list)
 
     # --- enforcement-mode helpers --------------------------------------------------
 
@@ -77,13 +80,15 @@ class HarnessConfig:
 
     def deny_covers_path(self, tool: str, path: str) -> bool:
         """Whether a tool-scoped deny glob covers representative files under ``path``."""
-        samples = _path_samples(path)
-        for entry in self.deny:
+        home = _known_home(self.root)
+        in_home = path.startswith("~/")
+        rules = [(r, False) for r in self.deny] + [(r, True) for r in self.project_deny]
+        for entry, from_project in rules:
             parsed = _parse_deny_rule(entry)
             if parsed is None or parsed[0] != tool:
                 continue
-            pattern = _rule_pattern(parsed[1], in_home=path.startswith("~/"))
-            if pattern and all(fnmatch.fnmatchcase(sample, pattern) for sample in samples):
+            pattern = _rule_pattern(parsed[1], home, in_home=in_home, from_project=from_project)
+            if pattern and all(_covers(pattern, s) for s in _path_samples(path, pattern, home)):
                 return True
         return False
 
@@ -129,16 +134,19 @@ def _parse_deny_rule(rule: str) -> tuple[str, str] | None:
     return (match.group(1), match.group(2)) if match else None
 
 
-_HOME_DIR = "/users/<user>"  # stands for any user's home folder
-_MISSED_HOME_RE = re.compile(r"(?:/(?:users|home)|\$home)/", re.IGNORECASE)
+_ANY_HOME = "/users/<user>"  # the home folder when the scanned path does not tell whose it is
+# Folders next to the home folders that are nobody's home (names with a leading dot as well).
+_NO_HOME_NAMES = frozenset({"shared", "guest", "public", "default", "linuxbrew"})
+_MISSED_HOME_RE = re.compile(r"(?:/(?:users|home)|\$home|\$\{home\})/|!", re.IGNORECASE)
 
 
 def misses_home(rule: str) -> bool:
-    """True for a Read or Edit rule that names a home folder but does not reach it.
+    """True for a Read or Edit rule that names a home folder but does not reach it, or a ``!`` rule.
 
-    Claude Code reads ``/Users/x/...`` relative to the settings source and ``$HOME/...``
-    relative to the current directory; only ``~/`` and ``//`` leave those folders
+    Claude Code reads ``/Users/x/...`` relative to the settings source and ``$HOME/...`` or
+    ``${HOME}/...`` relative to the current directory; only ``~/`` and ``//`` leave those folders
     (https://code.claude.com/docs/en/permissions.md, "How path patterns match").
+    A ``!`` rule only takes paths out of other rules.
     """
     parsed = _parse_deny_rule(rule)
     return (
@@ -148,33 +156,95 @@ def misses_home(rule: str) -> bool:
     )
 
 
-def _rule_pattern(argument: str, *, in_home: bool) -> str | None:
-    """A Read or Edit path rule as an absolute glob, or ``None`` when it cannot apply.
+def starts_at_source(rule: str) -> bool:
+    """True for a ``/path`` Read or Edit rule: its meaning depends on the file that holds it."""
+    parsed = _parse_deny_rule(rule)
+    if parsed is None or parsed[0] not in ("Read", "Edit"):
+        return False
+    return parsed[1].startswith("/") and not parsed[1].startswith("//")
+
+
+def _known_home(root: Path) -> str | None:
+    """The home folder a scan of ``/Users/NAME/.claude`` or ``/home/NAME/.claude`` is about."""
+    folder = Path(os.path.abspath(root))  # noqa: PTH100 - links stay as the user wrote them
+    if folder.name == ".claude" and str(folder.parent.parent) in ("/Users", "/home"):
+        return str(folder.parent).lower()
+    return None
+
+
+def _rule_pattern(
+    argument: str, home: str | None, *, in_home: bool, from_project: bool = False
+) -> str | None:
+    """A Read or Edit path rule as a glob, or ``None`` when it cannot apply.
 
     ``~/path`` is in the home folder and ``//path`` is absolute. ``/path`` is relative to the
-    settings source, so it covers neither a home folder nor every project. Any other path is
+    settings source: from a project's file it covers files in that project, from another file
+    neither a home folder nor every project. Any other path is
     relative to the current directory: it covers files there (a bare name at any depth), but no
     home folder. A lone ``*`` is every use of the tool.
     """
     text = argument.lower().replace("\\", "/")
     if text == "*":
-        return text
+        return "/**"
     if text.startswith("~/"):
-        return _HOME_DIR + text[1:]
+        return (home or _ANY_HOME) + text[1:]
     if text.startswith("//"):
-        path = re.sub(r"^/(?:[a-z]/)?(?:users|home)/", "/users/", text[1:])
-        return re.sub(r"^/users/[^/*]+(?=/)", _HOME_DIR, path)
-    if text.startswith("/") or in_home:
+        return text[1:] if home else _any_home(text[1:])
+    if in_home:
         return None
+    if text.startswith("/"):
+        return text[1:] if from_project else None
     return text if "/" in text else f"**/{text}"
 
 
-def _path_samples(path: str) -> list[str]:
-    """Files that a rule must match to cover ``path`` (``~/...`` or ``**/.env*``)."""
+def _any_home(path: str) -> str:
+    """``path`` with the name in ``/users/NAME/`` replaced, if NAME can be a user's.
+
+    Used when it is not known whose home is graded. Wildcards are left for the matcher.
+    """
+    match = re.match(r"/(?:[a-z]/)?(?:users|home)/([^/]+)(?=/)", path)
+    if match is None:
+        return re.sub(r"^/home/", "/users/", path)
+    name, rest = match.group(1), path[match.end() :]
+    if name.startswith(".") or name in _NO_HOME_NAMES:
+        return path
+    return (f"/users/{name}" if set(name) & set("*?[") else _ANY_HOME) + rest
+
+
+def _path_samples(path: str, pattern: str, home: str | None) -> list[str]:
+    """Files that ``pattern`` must match to cover ``path`` (``~/...`` or ``**/.env*``).
+
+    The names in angle brackets are ones that no real rule holds.
+    """
     if path == "**/.env*":
-        return ["/workspace/.env", "/workspace/nested/.env.local"]
-    root = _HOME_DIR + path.lower().removeprefix("~").rstrip("/")
-    return [root + "/__credential__", root + "/nested/__credential__"]
+        project = "/<root>/<project>/" if pattern.startswith("/") else ""
+        return [project + ".env", project + "<folder>/.env.local"]
+    root = (home or _ANY_HOME) + path.lower().removeprefix("~").rstrip("/")
+    return [root + "/<file>", root + "/<folder>/<file>"]
+
+
+def _covers(pattern: str, sample: str) -> bool:
+    """Gitignore-style match: ``*`` stays inside one path segment, ``**`` spans segments.
+
+    A pattern that matches a folder also covers the files under it. The work grows with the
+    number of pattern segments times the few segments of the sample.
+    """
+    names = [name for name in sample.split("/") if name]
+    parts = [part for part in pattern.split("/") if part]
+    if not parts:
+        return False
+    reached = {0}  # how many names the parts so far can have used up
+    for part in parts:
+        if part == "**":
+            reached = set(range(min(reached), len(names) + 1))
+        else:
+            reached = {
+                i + 1 for i in reached if i < len(names) and fnmatch.fnmatchcase(names[i], part)
+            }
+        if not reached:
+            return False
+    inside_only = parts[-1] == "**" or pattern.endswith("/")  # the folder's content, not a file
+    return min(reached) < len(names) if inside_only else True
 
 
 def _merge_settings(base: dict[str, Any], local: dict[str, Any]) -> dict[str, Any]:

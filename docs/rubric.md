@@ -171,10 +171,18 @@ harness shows in config. *Failure mode* = the documented incident it guards agai
   Paths are read as [Claude Code documents them](https://code.claude.com/docs/en/permissions.md):
   only `~/path` and the absolute `//path` reach a home folder. `/Users/alex/.ssh/**` is relative
   to the settings source, so it does not count; write `~/.ssh/**` or `//Users/alex/.ssh/**`.
-  `**/.env*`, `.env*` and `//**/.env*` cover `.env` files; `/**/.env*` does not count.
-  Known limits: a `//Users/NAME/` or `//home/NAME/` rule counts for any NAME, and a later `!` rule
-  that carves files out again is not taken into account. HS-D1-04, HS-D1-06 and the claims audit
-  ignore Read and Edit rules that start with `/Users/`, `/home/` or `$HOME/`.
+  `**/.env*`, `.env*` and `//**/.env*` cover `.env` files; `/**/.env*` counts
+  only in a project file read by `--effective`, where it starts in the project.
+  `*` stays inside one folder name, `**` spans folders, and a rule that matches a folder covers
+  the files under it. When the scanned folder is `/Users/NAME/.claude` or `/home/NAME/.claude`,
+  an absolute rule must reach that home. For a copy scanned elsewhere the owner is not known: a
+  `//Users/NAME/` or `//home/NAME/` rule then counts for any NAME except Shared, Guest, Public,
+  Default, linuxbrew and names with a leading dot, so a rule for another person's home, or for
+  another folder that is no home, can still earn credit. A later `!` rule that carves files out
+  again is not taken into account either.
+  HS-D1-04 and HS-D1-06 look only for names such as `.tokens` or `metamask` in a rule, not for the
+  folder it reaches, so `**/metamask/**` passes there. They and the claims audit
+  ignore Read and Edit rules that start with `/Users/`, `/home/`, `$HOME/` or `${HOME}/`, and `!` rules.
 - **HS-D1-02 — Sensitive-read Bash backstop (3, STATIC)**
   Signal: a PreToolUse `Bash` hook that re-blocks sensitive-file reads, so a crafted
   `cat ~/.ssh/id_rsa` can't slip past tool-level denies. Failure mode: deny lists only

@@ -38,8 +38,8 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from harness_scorecard.discovery import HarnessConfig, load_harness
-from harness_scorecard.parsing import HarnessInputError
+from harness_scorecard.discovery import HarnessConfig, load_harness, starts_at_source
+from harness_scorecard.parsing import HarnessInputError, refuse_constant
 
 if TYPE_CHECKING:
     from collections.abc import Collection
@@ -147,7 +147,7 @@ def _read(project: Path, name: str) -> dict[str, Any]:
         msg = f"{label}: larger than {MAX_BYTES} bytes."
         raise HarnessInputError(msg)
     try:
-        data = json.loads(raw.decode("utf-8"), parse_constant=_refuse)
+        data = json.loads(raw.decode("utf-8"), parse_constant=refuse_constant)
     except (ValueError, RecursionError):
         data = None  # raised below, outside this block, so the error carries none of the text
     if data is None:
@@ -157,10 +157,6 @@ def _read(project: Path, name: str) -> dict[str, Any]:
         msg = f"{label}: JSON root must be an object."
         raise HarnessInputError(msg)
     return data
-
-
-def _refuse(token: str) -> None:
-    raise ValueError(token)  # NaN and Infinity are not JSON
 
 
 def _rule_ok(rule: object) -> bool:
@@ -234,12 +230,12 @@ def _hooks_ok(hooks: object) -> bool:
 def _wrong_types(data: dict[str, Any], *, home: bool = False) -> list[str]:
     """Known keys that hold the wrong type (null included).
 
-    The limits on deny rules and the refusal of an empty ``worktree`` are for project files only.
+    The limits on deny rules are for project files only.
     """
     perms = data.get("permissions", {})
     if not isinstance(perms, dict):
         return ["permissions"]
-    deny, env, tree = perms.get("deny", []), data.get("env", {}), data.get("worktree", {"x": 1})
+    deny, env, tree = perms.get("deny", []), data.get("env", {}), data.get("worktree", {})
     auto = data.get("autoMode", {})
     ok = {
         "permissions.deny": _texts(deny) and (home or all(_rule_ok(r) for r in deny)),
@@ -250,9 +246,7 @@ def _wrong_types(data: dict[str, Any], *, home: bool = False) -> list[str]:
         "model": isinstance(data.get("model", ""), str),
         "env": isinstance(env, dict)
         and all(isinstance(v, str | int | float) for v in env.values()),
-        "worktree": isinstance(tree, dict)
-        and (home or bool(tree))
-        and isinstance(tree.get("enabled", True), bool),
+        "worktree": isinstance(tree, dict) and isinstance(tree.get("enabled", True), bool),
         "skillListingBudgetFraction": _is_number(data.get("skillListingBudgetFraction", 0.5)),
         "maxSkillDescriptionChars": _is_number(data.get("maxSkillDescriptionChars", 1), whole=True),
         "disableAllHooks": isinstance(data.get("disableAllHooks", False), bool),
@@ -378,13 +372,15 @@ def _rules(out: EffectiveHarness, files: dict[str, dict[str, Any]]) -> None:
     """Add deny rules, apply a project mode, and list what is not counted."""
     cfg = out.config
     deny, mode, decided = list(cfg.deny), cfg.default_mode, False
-    known = set(deny)
+    known = {r for r in deny if not starts_at_source(r)}  # /path means another folder here
+    from_project: list[str] = []
     for file in (LOCAL, SHARED):  # highest first
         data = files[file]
         perms = data.get("permissions", {})
         added = [r for r in dict.fromkeys(perms.get("deny", [])) if r not in known]
         known.update(added)
         deny += added
+        from_project += added
         if added:  # a count only: rule text may be private and never goes into the report
             noun = "rule" if len(added) == 1 else "rules"
             out.applied.append(Change(file, "permissions.deny", f"{len(added)} deny {noun} added"))
@@ -409,7 +405,7 @@ def _rules(out: EffectiveHarness, files: dict[str, dict[str, Any]]) -> None:
         else:
             mode, decided = value, True
             out.applied.append(Change(file, key, value))
-    out.config = replace(cfg, deny=deny, default_mode=mode)
+    out.config = replace(cfg, deny=deny, default_mode=mode, project_deny=from_project)
 
 
 def _env_and_worktree(

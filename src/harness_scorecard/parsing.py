@@ -30,10 +30,15 @@ class HarnessInputError(ValueError):
     """A present harness configuration cannot be safely interpreted."""
 
 
+def refuse_constant(token: str) -> None:
+    """``parse_constant`` for :func:`json.loads`: NaN and Infinity are not JSON."""
+    raise ValueError(token)
+
+
 def read_json(path: Path) -> dict[str, Any]:
     """Read an object config; only an absent file defaults to an empty object."""
     try:
-        value = json.loads(path.read_text(encoding="utf-8"))
+        value = json.loads(path.read_text(encoding="utf-8"), parse_constant=refuse_constant)
     except FileNotFoundError:
         return {}
     except (ValueError, OSError) as exc:

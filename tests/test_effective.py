@@ -180,6 +180,26 @@ class Samples(Sandbox):
             [".claude/settings.local.json", ".claude/settings.json"],
         )
 
+    def test_a_slash_rule_in_a_project_file_covers_the_projects_env_files(self):
+        """permissions.md: /path in project settings starts at the primary working directory."""
+        for home_rules in ([], ["Read(/**/.env*)"]):
+            self.settings(permissions={"deny": home_rules})
+            for file in (SHARED, LOCAL):
+                for rule, want in (
+                    ("Read(/**/.env*)", True),
+                    ("Read(/**)", True),
+                    ("Read(/.env*)", False),
+                    ("Read(/sub/**)", False),
+                ):
+                    with self.subTest(home=home_rules, file=file, rule=rule):
+                        self.write(file, {"permissions": {"deny": [rule]}})
+                        found = self.load()
+                        self.assertEqual(found.config.deny_covers_path("Read", "**/.env*"), want)
+                        self.assertFalse(found.config.deny_covers_path("Read", "~/.ssh"))
+                        self.assertEqual([c.key for c in found.applied], ["permissions.deny"])
+                self.write(file, {})
+            self.assertFalse(self.load().config.deny_covers_path("Read", "**/.env*"))
+
     def test_a_project_mode_is_not_applied_over_a_bypass_home(self):
         """Leaving bypass would make the home's autoMode.hard_deny count: a higher grade."""
         self.settings(permissions={"defaultMode": "bypassPermissions"})
@@ -479,8 +499,22 @@ class Refusals(Sandbox):
         self.refused("'autoMode'")
 
     def test_the_project_only_limits_do_not_refuse_a_home_file(self):
-        self.settings(permissions={"deny": ["Bash(" + "x" * 1001 + ")"]}, worktree={})
+        self.settings(permissions={"deny": ["Bash(" + "x" * 1001 + ")"]})
         self.assertEqual(len(self.load().config.deny), 1)
+
+    def test_nan_and_infinity_in_the_home_file_are_refused(self):
+        path = self.claude / "settings.json"
+        for word in ("NaN", "Infinity", "-Infinity"):
+            with self.subTest(word=word):
+                path.write_text(f'{{"skillListingBudgetFraction": {word}}}', encoding="utf-8")
+                self.refused("not valid JSON")
+
+    def test_an_empty_worktree_object_is_a_valid_value(self):
+        self.settings(worktree={})
+        self.write(SHARED, {"worktree": {}})
+        found = self.load()
+        self.assertEqual(found.config.raw_settings["worktree"], {})
+        self.assertEqual((found.applied, found.not_counted), ([], []))
 
     def test_missing_home_settings_and_windows(self):
         (self.claude / "settings.json").unlink()
