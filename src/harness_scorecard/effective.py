@@ -59,8 +59,7 @@ def _hard_deny(value: object) -> bool:
 
 def _env(value: object) -> bool:
     """Scalar values only, as the existing loader (it turns each into text)."""
-    scalar = (str, int, float, bool)
-    return isinstance(value, dict) and all(isinstance(v, scalar) for v in value.values())
+    return isinstance(value, dict) and all(isinstance(v, str | int | float) for v in value.values())
 
 
 def _group_ok(group: object) -> bool:
@@ -82,9 +81,8 @@ def _hooks(value: object) -> bool:
 
 
 def _worktree(value: object) -> bool:
-    if isinstance(value, dict):
-        return bool(value) and isinstance(value.get("enabled", True), bool)
-    return isinstance(value, bool)
+    enabled = value.get("enabled", True) if isinstance(value, dict) else value
+    return isinstance(enabled, bool) and (not isinstance(value, dict) or bool(value))
 
 
 def _positive(value: object, kinds: tuple[type, ...]) -> bool:
@@ -210,20 +208,16 @@ def _get(data: dict[str, Any], key: Key) -> tuple[bool, Any]:
     return True, inner
 
 
-def _kind(value: object) -> str:
-    return "null" if value is None else type(value).__name__
-
-
 def _validate(label: str, data: dict[str, Any]) -> None:
     """Stop on a wrong type (null included) under any key the checks read, or its parent."""
     for key, (valid, _, _) in _TABLE.items():
         parent = data.get(key[0])
         if len(key) > 1 and key[0] in data and not isinstance(parent, dict):
-            msg = f"{label}: '{key[0]}' must be an object, not {_kind(parent)}."
+            msg = f"{label}: '{key[0]}' must be an object, not {type(parent).__name__}."
             raise HarnessInputError(msg)
         present, value = _get(data, key)
         if present and not valid(value):
-            msg = f"{label}: '{'.'.join(key)}' has the wrong value type ({_kind(value)})."
+            msg = f"{label}: '{'.'.join(key)}' has the wrong value type ({type(value).__name__})."
             raise HarnessInputError(msg)
 
 
@@ -235,9 +229,8 @@ def _without(data: dict[str, Any], key: Key) -> dict[str, Any]:
 
 def _lines(value: list[str] | str) -> list[str]:
     """A rule list; a multiline string (supported for ``hard_deny``) is one rule per line."""
-    if isinstance(value, str):
-        return [line.strip() for line in value.splitlines() if line.strip()]
-    return value
+    lines = (line.strip() for line in value.splitlines()) if isinstance(value, str) else value
+    return [line for line in lines if line]
 
 
 def _full_handlers(section: dict[str, Any]) -> list[tuple[str, str, str, bool]]:
@@ -348,14 +341,13 @@ def _hooks_off(
     ``hooksEnabled: false`` anywhere turns them off. For ``disableAllHooks`` the local file
     decides when it sets the switch; otherwise a ``true`` in shared or user does.
     """
-    unset = (False, None)
     for (_, key), (value, origin) in flags.items():
         if key == OFF and value is False:
             return origin
     local = flags.get((LOCAL, SWITCH))
     if local is not None:
         return local[1] if local[0] else None
-    on = [flag for s in (SHARED, USER) if (flag := flags.get((s, SWITCH), unset)) and flag[0]]
+    on = [flag for s in (SHARED, USER) if (flag := flags.get((s, SWITCH))) and flag[0]]
     if on and any(not value for (_, key), (value, _) in flags.items() if key == SWITCH):
         h.notes.append(
             "disableAllHooks differs between user and shared settings. The hooks page says the "

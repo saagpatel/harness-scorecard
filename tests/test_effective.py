@@ -336,7 +336,7 @@ class Refusals(Sandbox):
 
     def test_parent_object_of_a_table_key(self):
         self.write(USER, {"permissions": None})
-        self.refused("'permissions' must be an object", "null")
+        self.refused("'permissions' must be an object", "NoneType")
 
     def test_file_too_large(self):
         self.write(SHARED, '{"a": "' + "x" * 1_000_001 + '"}')
