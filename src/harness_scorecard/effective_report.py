@@ -47,9 +47,16 @@ NOT_READ = (
 )
 
 
-def _score(config: HarnessConfig, policy: Policy, *, credit_detected: bool) -> Scorecard:
+def _off(eff: EffectiveHarness) -> bool:
+    """True when a project switched the hooks off."""
+    return any(c.text == "hooks off" for c in eff.applied)
+
+
+def _score(
+    config: HarnessConfig, policy: Policy, *, credit_detected: bool, hooks_off: bool = False
+) -> Scorecard:
     hooks = config.hooks
-    if not hooks:  # no hook runs, so no dispatcher can earn a credit
+    if hooks_off:  # the project stopped every hook, so no dispatcher can earn a credit
         policy = replace(policy, dispatcher_credits=())
     detected = detect_evidence(config.root, hooks, ALL_CHECKS) if hooks else {}
     return score_harness(
@@ -71,23 +78,19 @@ def find_weakening(
 ) -> list[Weakening]:
     """Applied project keys whose removal raises the grade or score, biggest gain first."""
     found: list[tuple[tuple[int, float], Weakening]] = []
-    groups: dict[str, list[str]] = {}
+    groups: dict[str, tuple[str, ...]] = {}
     for change in eff.applied:
         if change.key != "permissions.deny":  # deny rules only raise the grade
-            group = "hooks" if change.key in _HOOK_KEYS else change.key
-            groups.setdefault(group, []).append(change.key)
-    for keys in groups.values():  # leave one key out of both files, the two hook switches as one
+            hooks = change.key in _HOOK_KEYS
+            groups[change.key] = _HOOK_KEYS if hooks else (change.key,)
+    for keys in dict.fromkeys(groups.values()):  # the two hook switches are one candidate
+        # Leave the key out of both files; the report names every file and key removed.
         without = {(file, key) for file in (SHARED, LOCAL) for key in keys}
-        card = _score(
-            load_effective(eff.project, home=home, without=without).config,
-            policy,
-            credit_detected=credit_detected,
-        )
-        first = next(c for c in eff.applied if c.key == keys[0])
-        if _rank(card) > _rank(base):
-            found.append(
-                (_rank(card), Weakening(first.file, first.key, card.grade, card.overall_score))
-            )
+        left = load_effective(eff.project, home=home, without=without)
+        card = _score(left.config, policy, credit_detected=credit_detected, hooks_off=_off(left))
+        if _rank(card) > _rank(base) and left.removed:
+            where = Weakening(tuple(left.removed), card.grade, card.overall_score)
+            found.append((_rank(card), where))
     found.sort(key=lambda item: item[0], reverse=True)
     return [weakening for _, weakening in found]
 
@@ -101,7 +104,7 @@ def grade_effective(
 ) -> Scorecard:
     """Grade the home setup after ``project``'s overrides; attach the report section."""
     eff = load_effective(project, home=home)
-    card = _score(eff.config, policy, credit_detected=credit_detected)
+    card = _score(eff.config, policy, credit_detected=credit_detected, hooks_off=_off(eff))
     home_card = _score(load_harness(eff.config.root), policy, credit_detected=credit_detected)
     card.harness_path = clean(redact_path(str(eff.project)))
     card.effective = EffectiveReport(

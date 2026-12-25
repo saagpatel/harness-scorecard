@@ -227,7 +227,7 @@ the one that weakens the grade most. Known limits of the ordinary scan apply her
 report lists what was not read: organization and command-line settings, plugins, environment
 variables, trust state, and whether the local file is tracked by git. The project must be a
 repository root or outside any repository, not the home folder; project settings files must be
-plain files (not links). Not supported on Windows yet.
+plain files (not links). `--summary` carries the same claim and the weakening line; `--badge` is refused with `--effective`, since a badge cannot say the grade is an effective one. Not supported on Windows yet.
 
 ### Audit your own stated guarantees
 

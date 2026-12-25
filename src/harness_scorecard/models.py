@@ -154,10 +154,17 @@ class SourceEntry:
 class Weakening:
     """A project change whose removal would raise the grade, and what the grade would become."""
 
-    file: str
-    key: str
+    removed: tuple[tuple[str, str], ...]  # every (file, key) taken out, as named in the report
     grade_without: Grade
     score_without: float
+
+    @property
+    def file(self) -> str:
+        return self.removed[0][0]
+
+    @property
+    def key(self) -> str:
+        return self.removed[0][1]
 
 
 @dataclass(slots=True)
