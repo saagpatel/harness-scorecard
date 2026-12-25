@@ -113,7 +113,8 @@ class Samples(Sandbox):
             sorted(found.config.deny), sorted({*base, "WebFetch", "Bash(x)", "Read(y)"})
         )
         self.assertIn(
-            Change(".claude/settings.local.json", "permissions.deny", "Read(y)"), found.applied
+            Change(".claude/settings.local.json", "permissions.deny", "2 deny rules added"),
+            found.applied,
         )
 
     def test_2_local_beats_shared(self):
@@ -203,6 +204,31 @@ class LoweringKeys(Sandbox):
         base = load_harness(self.claude).deny
         self.assertEqual(found.config.deny, [*base, "Read(/y)", *rules])
         self.assertEqual(found.applied[0].file, ".claude/settings.local.json")
+
+    def test_project_values_never_appear_in_the_report_or_in_errors(self):
+        marker = "MARKER-pw-hunter2@host.example"
+        self.settings(env={"DISABLE_TELEMETRY": "1"}, worktree={"enabled": True})
+        self.write(
+            LOCAL,
+            {
+                "permissions": {"deny": [f"Bash(curl {marker})"], "allow": [marker]},
+                "env": {"DISABLE_TELEMETRY": marker, "OTHER": marker},
+                "worktree": {"note": marker},
+                "model": marker,
+                "hooks": {"Stop": [{"hooks": [{"type": "command", "command": marker}]}]},
+            },
+        )
+        found = self.load()
+        self.assertGreater(len(found.applied), 1)
+        self.assertNotIn("MARKER", repr((found.applied, found.not_counted, found.notes)))
+        for data in (
+            {"permissions": {"deny": [f"Read({'[' * 17}{marker})"]}},
+            {"env": {"A": [marker]}},
+        ):
+            self.write(LOCAL, data)
+            with self.assertRaises(HarnessInputError) as caught:
+                self.load()
+            self.assertNotIn("MARKER", str(caught.exception))
 
     def test_a_deny_rule_that_would_make_the_matcher_slow_is_refused_quickly(self):
         started = time.monotonic()
