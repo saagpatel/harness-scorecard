@@ -12,7 +12,6 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from harness_scorecard.checks import ALL_CHECKS
-from harness_scorecard.discovery import load_harness
 from harness_scorecard.effective import (
     CLAUDE_CODE_VERSION,
     LOCAL,
@@ -33,7 +32,6 @@ if TYPE_CHECKING:
     from harness_scorecard.discovery import HarnessConfig
     from harness_scorecard.policy import Policy
 
-_HOOK_KEYS = ("disableAllHooks", "hooksEnabled")
 NOT_READ = (
     "organization (managed) settings",
     "command-line --settings",
@@ -42,6 +40,7 @@ NOT_READ = (
     "whether the project folder is trusted",
     "whether settings.local.json is tracked by git",
     "keys the checks do not read",
+    "Claude Code's full settings schema (only the value types of the keys used here are checked)",
     "the project's own rules, agents, skills and CLAUDE.md",
     "the known limits of the ordinary scan apply to the home result",
 )
@@ -78,15 +77,11 @@ def find_weakening(
 ) -> list[Weakening]:
     """Applied project keys whose removal raises the grade or score, biggest gain first."""
     found: list[tuple[tuple[int, float], Weakening]] = []
-    groups: dict[str, tuple[str, ...]] = {}
-    for change in eff.applied:
-        if change.key != "permissions.deny":  # deny rules only raise the grade
-            hooks = change.key in _HOOK_KEYS
-            groups[change.key] = _HOOK_KEYS if hooks else (change.key,)
-    for keys in dict.fromkeys(groups.values()):  # the two hook switches are one candidate
-        # The applied entry comes first, then the same keys in the other file, in a fixed order.
-        first = [(c.file, c.key) for c in eff.applied if c.key in keys][:1]
-        rest = [(file, key) for file in (LOCAL, SHARED) for key in keys]
+    # Deny rules only raise the grade, so they are no candidates.
+    for key in dict.fromkeys(c.key for c in eff.applied if c.key != "permissions.deny"):
+        # The applied entry comes first, then the same key in the other file.
+        first = [(c.file, c.key) for c in eff.applied if c.key == key][:1]
+        rest = [(file, key) for file in (LOCAL, SHARED)]
         left = load_effective(eff.project, home=home, without=list(dict.fromkeys([*first, *rest])))
         card = _score(left.config, policy, credit_detected=credit_detected, hooks_off=_off(left))
         if _rank(card) > _rank(base) and left.removed:
@@ -114,7 +109,7 @@ def grade_effective(
     """Grade the home setup after ``project``'s overrides; attach the report section."""
     eff = load_effective(project, home=home)
     card = _score(eff.config, policy, credit_detected=credit_detected, hooks_off=_off(eff))
-    home_card = _score(load_harness(eff.config.root), policy, credit_detected=credit_detected)
+    home_card = _score(eff.home, policy, credit_detected=credit_detected)
     card.harness_path = clean(redact_path(str(eff.project)))
     card.effective = EffectiveReport(
         claude_code_version=CLAUDE_CODE_VERSION,

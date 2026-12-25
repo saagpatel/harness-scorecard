@@ -198,20 +198,22 @@ def _inventory_subdirs(path: Path) -> list[str]:
         return []
 
 
-def load_harness(root: Path | str) -> HarnessConfig:
+def load_harness(root: Path | str, *, with_local: bool = True) -> HarnessConfig:
     """Parse a Claude Code harness directory into a :class:`HarnessConfig`.
 
-    Raises ``FileNotFoundError`` if neither ``settings.json`` nor ``settings.local.json``
-    exists at ``root`` (nothing to grade).
+    ``with_local=False`` leaves ``settings.local.json`` unread. Raises ``FileNotFoundError``
+    if no settings file that may be read exists at ``root`` (nothing to grade).
     """
     root = Path(root)
     settings_path = root / "settings.json"
     local_path = root / "settings.local.json"
-    if not settings_path.exists() and not local_path.exists():
-        msg = f"No settings.json or settings.local.json found at {root}"
+    if not settings_path.exists() and not (with_local and local_path.exists()):
+        names = "settings.json or settings.local.json" if with_local else "settings.json"
+        msg = f"No {names} found at {root}"
         raise FileNotFoundError(msg)
 
-    settings = _as_dict(_merge_settings(_read_json(settings_path), _read_json(local_path)))
+    local = _read_json(local_path) if with_local else {}
+    settings = _as_dict(_merge_settings(_read_json(settings_path), local))
     permissions = _as_dict(settings.get("permissions"))
     auto_mode = _as_dict(settings.get("autoMode"))
 

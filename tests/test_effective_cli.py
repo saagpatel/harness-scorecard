@@ -13,6 +13,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from harness_scorecard import redaction
 from harness_scorecard.cli import main
 from harness_scorecard.effective_report import grade_effective
 from tests.test_effective import LOCAL, SHARED, STRONG, Sandbox
@@ -53,7 +54,7 @@ class EffectiveCli(Sandbox):
 
     def test_the_weakening_names_every_file_and_key_it_removed(self):
         self.write(SHARED, HOOKS_OFF)
-        self.write(LOCAL, {"hooksEnabled": False})
+        self.write(LOCAL, HOOKS_OFF)
         _, out, _ = self.scan("--format", "json")
         weak = json.loads(out)["effective"]["weakened_by"][0]
         named = {(r["file"], r["key"]) for r in weak["removed"]}
@@ -61,12 +62,12 @@ class EffectiveCli(Sandbox):
             named,
             {
                 (".claude/settings.json", "disableAllHooks"),
-                (".claude/settings.local.json", "hooksEnabled"),
+                (".claude/settings.local.json", "disableAllHooks"),
             },
         )
         _, console, _ = self.scan()
         self.assertIn(".claude/settings.json disableAllHooks", console)
-        self.assertIn(".claude/settings.local.json hooksEnabled", console)
+        self.assertIn(".claude/settings.local.json disableAllHooks", console)
         self.write(SHARED, {})
         self.write(LOCAL, {})  # exactly what was named is removed
         self.assertEqual(
@@ -100,7 +101,7 @@ class EffectiveCli(Sandbox):
         rng = random.Random(7)  # noqa: S311
         options = [
             {"disableAllHooks": True}, {"disableAllHooks": False}, {"hooksEnabled": False},
-            {"hooksEnabled": True}, {"env": {"CLAUDE_CODE_SUBAGENT_MODEL": "x"}},
+            {"env": {"CLAUDE_CODE_SUBAGENT_MODEL": "x"}},
             {"env": {"DISABLE_TELEMETRY": "0"}}, {"worktree": {"enabled": False}},
             {"skillListingBudgetFraction": 0.9},
         ]  # fmt: skip
@@ -243,6 +244,44 @@ class EffectiveCli(Sandbox):
                 sarif["runs"][0]["properties"]["effective"]["weakened_by"][0]["key"],
                 "disableAllHooks",
             )
+
+    def outputs(self, tmp, project):
+        """The console, JSON, HTML, SARIF, summary and fleet texts for one project."""
+        paths = [str(Path(tmp) / name) for name in ("r.html", "r.sarif", "r.md")]
+        argv = ["scan", str(project), "--effective"]
+        extra = ["--html", paths[0], "--sarif", paths[1], "--summary", paths[2]]
+        texts = {"console": run_cli([*argv, *extra])[1]}
+        texts["json"] = run_cli([*argv, "--format", "json"])[1]
+        texts["fleet"] = run_cli(["fleet", str(project), "--effective"])[1]
+        texts["fleet json"] = run_cli(["fleet", str(project), "--effective", "--format", "json"])[1]
+        for path in paths:
+            texts[Path(path).suffix] = Path(path).read_text(encoding="utf-8")
+        return texts
+
+    def test_the_project_path_is_shortened_when_home_is_a_link(self):
+        link = self.home.parent / "link"
+        link.symlink_to(self.home)
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(redaction, "_HOME", str(link)),
+        ):
+            for project in (link / "proj", self.project):
+                for name, text in self.outputs(tmp, project).items():
+                    with self.subTest(project=project.parent.name, output=name):
+                        self.assertIn("~/proj", text)
+                        self.assertNotIn(str(self.home), text)
+                        self.assertNotIn(str(link), text)
+
+    def test_the_uncounted_home_local_file_and_the_partial_type_check_are_reported(self):
+        (self.claude / "settings.local.json").write_text("{}", encoding="utf-8")
+        with tempfile.TemporaryDirectory() as tmp:
+            texts = self.outputs(tmp, self.project)
+        texts.pop(".md")  # the summary has no notes
+        for name, text in texts.items():
+            with self.subTest(output=name):
+                self.assertIn("settings.local.json was not counted", text)
+                if name != "fleet json":
+                    self.assertIn("full settings schema", text)
 
     def test_without_the_option_nothing_effective_appears(self):
         code, out, _ = run_cli(["scan", str(STRONG), "--format", "json"])

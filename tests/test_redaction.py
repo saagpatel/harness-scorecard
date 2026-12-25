@@ -1,6 +1,9 @@
 """Redaction correctness (review findings F5, F6) plus the core redaction guarantees."""
 
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
 from harness_scorecard import redaction
 from harness_scorecard.redaction import redact_path, redact_text
@@ -23,6 +26,20 @@ class TestRedactPath(unittest.TestCase):
     def test_sibling_user_with_shared_prefix_is_untouched(self):
         # F6: /Users/alexandra starts with /Users/alex but must NOT become ~andra.
         self.assertEqual(redact_path("/Users/alexandra/.claude"), "/Users/alexandra/.claude")
+
+
+class TestLinkedHome(unittest.TestCase):
+    def test_both_spellings_of_a_linked_home_collapse(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            real = Path(tmp).resolve() / "real"
+            link = Path(tmp).resolve() / "link"
+            real.mkdir()
+            link.symlink_to(real)
+            with mock.patch.object(redaction, "_HOME", str(link)):
+                for home in (real, link):
+                    self.assertEqual(redact_path(f"{home}/proj"), "~/proj")
+                    self.assertEqual(redact_text(f"at {home}/proj now"), "at ~/proj now")
+                    self.assertEqual(redact_path(f"{home}-other"), f"{home}-other")
 
 
 class TestRedactText(unittest.TestCase):

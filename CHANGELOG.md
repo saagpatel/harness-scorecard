@@ -12,6 +12,16 @@ All notable changes to Harness Scorecard are documented here. The format follows
   each applied change, the most weakening one, what was not counted and what was not read.
 - `fleet --effective` grades several projects the same way, worst first, with the main weakening
   file and key for each. A folder the loader refuses is listed with its reason and is not graded.
+- With `--effective`, only the home folder's `settings.json` counts. Its `settings.local.json` is
+  read by Claude Code only in sessions started in the home folder, so it earns nothing and the
+  report says so. A home folder that has only the local file is refused.
+- `--effective` refuses a home or project settings file with a wrong value type under a key it
+  uses. It does not check Claude Code's full settings schema, and the report says that.
+
+### Fixed
+
+- Reports shorten the home folder to `~` also when `HOME` is a symbolic link and the path is
+  given or resolved under its real location.
 
 ## [1.14.0] - 2026-12-24
 

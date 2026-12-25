@@ -84,10 +84,19 @@ class FleetEffective(Sandbox):
         self.assertIn("(1 harness)", out)
 
     def test_the_weakening_column_names_every_removed_file_and_key(self):
-        both = self.project_named("both", {"disableAllHooks": True}, {"hooksEnabled": False})
+        both = self.project_named("both", {"disableAllHooks": True}, {"disableAllHooks": True})
         _, out, _ = self.run_fleet([both])
         self.assertIn(".claude/settings.json disableAllHooks", out)
-        self.assertIn(".claude/settings.local.json hooksEnabled", out)
+        self.assertIn(".claude/settings.local.json disableAllHooks", out)
+
+    def test_a_home_with_only_the_local_file_grades_no_project(self):
+        good = self.project_named("good", {})
+        (self.claude / "settings.json").rename(self.claude / "settings.local.json")
+        code, out, _ = self.run_fleet([good])
+        self.assertEqual(code, 2)
+        self.assertIn("(0 harnesses)", out)
+        self.assertIn("No settings.json found", out)
+        self.assertIn("settings.local.json was not counted", out)
 
     def test_a_missing_project_is_an_error_not_a_free_grade(self):
         code, out, _ = self.run_fleet([self.home / "missing"])
