@@ -251,7 +251,8 @@ def _lines(value: list[str] | str) -> list[str]:
 def _full_handlers(section: dict[str, Any]) -> list[tuple[str, str, str, bool]]:
     """Command handlers a session runs: (event, matcher, command, async).
 
-    Counted: ``type`` command (the docs require it), a non-empty command, no ``if``, no ``args``.
+    Counted: ``type`` command (or absent, as in the shipped example), a non-empty command, no
+    ``if``, no ``args``.
     """
     return [
         (
@@ -264,7 +265,7 @@ def _full_handlers(section: dict[str, Any]) -> list[tuple[str, str, str, bool]]:
         for group in groups
         for h in group.get("hooks", [])
         if str(h.get("command", "")).strip()
-        and h.get("type") == "command"
+        and h.get("type", "command") == "command"
         and not {"if", "args"} & h.keys()
     ]
 
