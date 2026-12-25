@@ -63,9 +63,12 @@ def _entries(eff: EffectiveHarness) -> list[SourceEntry]:
     off = eff.origin("hooks_disabled")
     if off:
         entries.append(_entry("hooks_off", "all hooks off", off[0]))
-    for hook, origin in zip(eff.config.hooks, eff.hook_origins, strict=True):
+    for hook, origins in zip(eff.config.hooks, eff.hook_origins, strict=True):
         matcher = hook.matcher or "*"
-        entries.append(_entry("hook", f"{hook.event} [{matcher}] {hook.command}", origin))
+        # A hook named in several files runs once but is listed once per file.
+        entries.extend(
+            _entry("hook", f"{hook.event} [{matcher}] {hook.command}", origin) for origin in origins
+        )
     return entries
 
 
@@ -130,7 +133,7 @@ def _regrade(
     try:
         eff = load_effective(project, home=home, drop=drop)
     except FileNotFoundError:
-        return None  # nothing left to grade once the only source is removed
+        return None  # the installation itself vanished while grading
     return _score(eff, policy, credit_detected=credit_detected)
 
 
