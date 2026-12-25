@@ -181,6 +181,28 @@ class LoweringKeys(Sandbox):
         )
         self.assertEqual([c.key for c in found.not_counted], ["env.X"])
 
+    def test_a_higher_file_deciding_the_mode_still_lists_an_ignored_lower_mode(self):
+        self.write(LOCAL, {"permissions": {"defaultMode": "plan"}})
+        self.write(SHARED, {"permissions": {"defaultMode": "bypassPermissions"}})
+        found = self.load()
+        self.assertEqual(found.config.default_mode, "plan")
+        self.assertEqual([c.file for c in found.not_counted], [".claude/settings.json"])
+
+    def test_a_shadowed_hooks_false_gives_no_note_when_the_winner_agrees_with_home(self):
+        self.settings(disableAllHooks=True)
+        self.write(SHARED, {"disableAllHooks": False})
+        self.write(LOCAL, {"disableAllHooks": True})
+        self.assertEqual(self.load().notes, [])
+
+    def test_many_distinct_deny_rules_keep_order_and_source(self):
+        rules = [f"Read(/x/{i})" for i in range(2000)]
+        self.write(SHARED, {"permissions": {"deny": rules}})
+        self.write(LOCAL, {"permissions": {"deny": ["Read(/y)", rules[0]]}})
+        found = self.load()
+        base = load_harness(self.claude).deny
+        self.assertEqual(found.config.deny, [*base, "Read(/y)", *rules])
+        self.assertEqual(found.applied[0].file, ".claude/settings.local.json")
+
     def test_skill_catalog_keys_follow_the_same_rule(self):
         self.write(SHARED, {"skillListingBudgetFraction": 1.0})
         found = self.load()
@@ -269,6 +291,8 @@ class Refusals(Sandbox):
             "worktree": {"worktree": True},
             "disableAllHooks": {"disableAllHooks": None},
             "hooksEnabled": {"hooksEnabled": "no"},
+            "skillListingBudgetFraction": {"skillListingBudgetFraction": True},
+            "maxSkillDescriptionChars": {"maxSkillDescriptionChars": 1.5},
         }
         for key, data in cases.items():
             with self.subTest(key=key):
