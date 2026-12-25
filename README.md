@@ -397,7 +397,7 @@ multiple outputs and append-only summaries are not a transaction.
 ## Development
 
 Use **uv 0.13.9 or newer** from the repository root. `.python-version` pins managed
-**Python 3.14.7** for development; the package keeps its **Python >=3.12** floor.
+**Python 3.14** for development; the package keeps its **Python >=3.12** floor.
 With that uv version on `PATH`, a fresh clone reaches the full local gate with:
 
 ```bash
