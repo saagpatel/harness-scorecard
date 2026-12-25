@@ -240,6 +240,20 @@ class Stack(Sandbox):
         self.write(LOCAL, {"env": {"DISABLE_TELEMETRY": "1"}})
         self.assertEqual(self.load().config.env, {"DISABLE_TELEMETRY": "1"})
 
+    def test_drop_a_source_or_a_key(self):
+        self.write(USER, {"permissions": {"deny": ["a"]}})
+        self.write(LOCAL, {"permissions": {"deny": ["b"], "defaultMode": "plan"}})
+        self.assertEqual(self.load(drop=[(LOCAL, None)]).config.deny, ["a"])
+        found = self.load(drop=[(LOCAL, ("permissions", "defaultMode"))])
+        self.assertEqual((found.config.deny, found.config.default_mode), (["a", "b"], "default"))
+
+    def test_dropping_the_only_file_gives_defaults_but_no_file_is_an_error(self):
+        self.write(USER, {"permissions": {"deny": ["a"]}})
+        self.assertEqual(self.load(drop=[(USER, None)]).config.deny, [])
+        (self.claude / "settings.json").unlink()
+        with self.assertRaises(FileNotFoundError):
+            self.load()
+
     def test_hard_deny_is_user_only(self):
         self.write(USER, {"autoMode": {"hard_deny": ["a"]}})
         self.write(LOCAL, {"autoMode": {"hard_deny": ["b"]}})

@@ -46,7 +46,7 @@ from harness_scorecard.discovery import (
 from harness_scorecard.parsing import HarnessInputError, flatten_hooks
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Collection
 
 CLAUDE_CODE_VERSION = "2.1.357"
 USER, SHARED, LOCAL = "user", "shared", "local"
@@ -137,6 +137,7 @@ class EffectiveHarness:
 
     project: Path
     files: dict[str, str]  # source -> file name as shown (only sources that exist)
+    set_keys: dict[str, list[Key]]  # source -> table keys that file sets
     config: HarnessConfig = field(init=False)
     rule_origins: dict[tuple[str, str], list[Origin]] = field(default_factory=dict)
     mode_origin: Origin | None = None
@@ -275,12 +276,25 @@ def _full_handlers(section: dict[str, Any]) -> list[tuple[str, str, str, bool]]:
     ]
 
 
-def load_effective(project: Path | str, *, home: Path | str | None = None) -> EffectiveHarness:
+def _without(data: dict[str, Any], key: Key) -> dict[str, Any]:
+    if len(key) == 1:
+        return {k: v for k, v in data.items() if k != key[0]}
+    return {**data, key[0]: {k: v for k, v in data[key[0]].items() if k != key[1]}}
+
+
+def load_effective(
+    project: Path | str,
+    *,
+    home: Path | str | None = None,
+    drop: Collection[tuple[str, Key | None]] = (),
+) -> EffectiveHarness:
     """Load the settings a session started in ``project`` would combine.
 
-    ``home`` is the user's Claude folder (default ``~/.claude``). Raises ``FileNotFoundError``
-    when none of the three files exists, and :class:`HarnessInputError` (a ``ValueError``) for
-    every refusal described above.
+    ``home`` is the user's Claude folder (default ``~/.claude``). ``drop`` removes one whole
+    source ``(source, None)`` or one table key ``(source, key)`` for what-if grading.
+
+    Raises ``FileNotFoundError`` when none of the three files exists (what ``drop`` removes still
+    counts as existing), and :class:`HarnessInputError` (a ``ValueError``) for every refusal.
     """
     try:
         project = Path(project).expanduser().resolve()
@@ -313,8 +327,13 @@ def load_effective(project: Path | str, *, home: Path | str | None = None) -> Ef
     if not loaded:
         msg = f"No Claude Code settings files found for {project} or {user_dir}"
         raise FileNotFoundError(msg)
-    harness = EffectiveHarness(project, {s: paths[s][1] for s in loaded})
-    _combine(harness, loaded, user_dir)
+    kept = {s: d for s, d in loaded.items() if (s, None) not in drop}
+    for source, key in drop:
+        if key is not None and source in kept and _get(kept[source], key)[0]:
+            kept[source] = _without(kept[source], key)
+    keys = {s: [key for key in _TABLE if _get(d, key)[0]] for s, d in loaded.items()}
+    harness = EffectiveHarness(project, {s: paths[s][1] for s in loaded}, keys)
+    _combine(harness, kept, user_dir)
     return harness
 
 
