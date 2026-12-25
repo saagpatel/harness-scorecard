@@ -46,20 +46,39 @@ MODE, ALLOW, ENV, HOOKS, SWITCH = (
     ("disableAllHooks",),
 )
 _MODES = ("default", "manual", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions")
+OFF = ("hooksEnabled",)  # not in the docs; the existing loader honors false as "hooks off"
 
 
 def _strs(value: object) -> bool:
     return isinstance(value, list) and all(isinstance(v, str) and v.strip() for v in value)
 
 
+def _hard_deny(value: object) -> bool:
+    return isinstance(value, str) or _strs(value)  # a multiline string is a supported form
+
+
 def _env(value: object) -> bool:
-    return isinstance(value, dict) and all(isinstance(v, str) for v in value.values())
+    """Scalar values only, as the existing loader (it turns each into text)."""
+    scalar = (str, int, float, bool)
+    return isinstance(value, dict) and all(isinstance(v, scalar) for v in value.values())
+
+
+def _group_ok(group: object) -> bool:
+    if not isinstance(group, dict):
+        return False
+    handlers = group.get("hooks", [])
+    return (
+        isinstance(group.get("matcher", ""), str)
+        and isinstance(handlers, list)
+        and all(isinstance(h, dict) and isinstance(h.get("command", ""), str) for h in handlers)
+    )
 
 
 def _hooks(value: object) -> bool:
-    return isinstance(value, dict) and all(
-        isinstance(v, list) and all(isinstance(g, dict) for g in v) for v in value.values()
-    )
+    """``{event: [group]}``: groups are objects, ``matcher`` text, ``hooks`` a list of objects."""
+    if not isinstance(value, dict):
+        return False
+    return all(isinstance(v, list) and all(_group_ok(g) for g in v) for v in value.values())
 
 
 def _worktree(value: object) -> bool:
@@ -79,13 +98,14 @@ _TABLE: dict[Key, tuple[Callable[[Any], bool], str, tuple[str, ...]]] = {
     ("permissions", "deny"): (_strs, "join", _ALL),
     ALLOW: (_strs, "join", _ALL),
     MODE: (lambda v: v in _MODES, "top", _ALL),
-    ("autoMode", "hard_deny"): (_strs, "join", (USER,)),
+    ("autoMode", "hard_deny"): (_hard_deny, "join", (USER,)),
     ENV: (_env, "top", _ALL),
     HOOKS: (_hooks, "join", _ALL),
     ("worktree",): (_worktree, "top", _ALL),
     ("skillListingBudgetFraction",): (lambda v: _positive(v, (int, float)) and v <= 1, "top", _ALL),
     ("maxSkillDescriptionChars",): (lambda v: _positive(v, (int,)), "top", _ALL),
     SWITCH: (lambda v: isinstance(v, bool), "switch", _ALL),
+    OFF: (lambda v: isinstance(v, bool), "switch", _ALL),
 }
 
 
@@ -213,30 +233,27 @@ def _without(data: dict[str, Any], key: Key) -> dict[str, Any]:
     return {**data, key[0]: {k: v for k, v in data[key[0]].items() if k != key[1]}}
 
 
-def _full_handlers(section: dict[str, Any]) -> list[tuple[str, str, str]]:
-    """Command handlers a session runs (event, matcher, command).
+def _lines(value: list[str] | str) -> list[str]:
+    """A rule list; a multiline string (supported for ``hard_deny``) is one rule per line."""
+    if isinstance(value, str):
+        return [line.strip() for line in value.splitlines() if line.strip()]
+    return value
 
-    Only a full command handler counts: ``type`` command, a non-empty command string, no ``if``
-    condition, and no async flag.
+
+def _full_handlers(section: dict[str, Any]) -> list[tuple[str, str, str, bool]]:
+    """Command handlers a session runs: (event, matcher, command, async).
+
+    Counted: ``type`` command (or absent) with a non-empty command, no ``if`` and no ``args``.
     """
-    found: list[tuple[str, str, str]] = []
-    for event, groups in section.items():
-        for group in groups:
-            handlers = group.get("hooks")
-            matcher = group.get("matcher", "")
-            if not isinstance(handlers, list) or not isinstance(matcher, str):
-                continue
-            for h in handlers:
-                cmd = h.get("command") if isinstance(h, dict) else None
-                full = isinstance(cmd, str) and bool(cmd.strip()) and h.get("type") == "command"
-                plain = (
-                    not {"if", "args"} & h.keys()
-                    and not h.get("async")
-                    and not h.get("asyncRewake")
-                )
-                if full and plain:
-                    found.append((event, matcher, cmd))
-    return found
+    return [
+        (event, group.get("matcher", ""), h["command"], h.get("async") is True)
+        for event, groups in section.items()
+        for group in groups
+        for h in group.get("hooks", [])
+        if str(h.get("command", "")).strip()
+        and h.get("type", "command") == "command"
+        and not {"if", "args"} & h.keys()
+    ]
 
 
 def load_effective(
@@ -294,9 +311,9 @@ def load_effective(
 def _fold(h: EffectiveHarness, layers: dict[str, dict[str, Any]]) -> tuple[Any, Any, Any, Any]:
     """Fold the kept sources, lowest to highest: (rules, hooks, top values, switches)."""
     rules: dict[str, dict[str, list[Origin]]] = {"deny": {}, "allow": {}, "hard_deny": {}}
-    hooks: dict[tuple[str, str, str], list[Origin]] = {}
+    hooks: dict[tuple[str, str, str, bool], list[Origin]] = {}
     top: dict[Key, tuple[Any, Origin]] = {}
-    flags: dict[str, tuple[bool, Origin]] = {}
+    flags: dict[tuple[str, Key], tuple[bool, Origin]] = {}
     for source in (USER, SHARED, LOCAL):
         for key, (_, how, scopes) in _TABLE.items():
             present, value = _get(layers.get(source, {}), key)
@@ -310,12 +327,12 @@ def _fold(h: EffectiveHarness, layers: dict[str, dict[str, Any]]) -> tuple[Any, 
             elif source == SHARED and key in (ALLOW, ENV):
                 h.only_if_trusted.extend((origin, name) for name in value)
             elif how == "switch":
-                flags[source] = (value, origin)
+                flags[source, key] = (value, origin)
             elif how == "top":
                 merged = {**top[key][0], **value} if key == ENV and key in top else value
                 top[key] = (merged, origin)  # env is merged per variable (settings reference)
             else:
-                adds = _full_handlers(value) if key == HOOKS else value
+                adds = _full_handlers(value) if key == HOOKS else _lines(value)
                 for item in adds:
                     store: dict[Any, list[Origin]] = hooks if key == HOOKS else rules[key[-1]]
                     bucket = store.setdefault(item, [])
@@ -323,13 +340,23 @@ def _fold(h: EffectiveHarness, layers: dict[str, dict[str, Any]]) -> tuple[Any, 
     return rules, hooks, top, flags
 
 
-def _hooks_off(h: EffectiveHarness, flags: dict[str, tuple[bool, Origin]]) -> Origin | None:
-    """Where hooks are switched off: local decides when it sets the switch, else any true."""
-    local = flags.get(LOCAL)
+def _hooks_off(
+    h: EffectiveHarness, flags: dict[tuple[str, Key], tuple[bool, Origin]]
+) -> Origin | None:
+    """Where hooks are switched off.
+
+    ``hooksEnabled: false`` anywhere turns them off. For ``disableAllHooks`` the local file
+    decides when it sets the switch; otherwise a ``true`` in shared or user does.
+    """
+    unset = (False, None)
+    for (_, key), (value, origin) in flags.items():
+        if key == OFF and value is False:
+            return origin
+    local = flags.get((LOCAL, SWITCH))
     if local is not None:
         return local[1] if local[0] else None
-    on = [flag for s in (SHARED, USER) if (flag := flags.get(s)) and flag[0]]
-    if on and any(not value for value, _ in flags.values()):
+    on = [flag for s in (SHARED, USER) if (flag := flags.get((s, SWITCH), unset)) and flag[0]]
+    if on and any(not value for (_, key), (value, _) in flags.items() if key == SWITCH):
         h.notes.append(
             "disableAllHooks differs between user and shared settings. The hooks page says the "
             f"higher file wins; a live check on Claude Code {CLAUDE_CODE_VERSION} saw true win. "
@@ -345,16 +372,18 @@ def _combine(h: EffectiveHarness, layers: dict[str, dict[str, Any]], user_dir: P
     perms: dict[str, Any] = {k: list(rules[k]) for k in ("deny", "allow")}
     raw: dict[str, Any] = {"permissions": perms}
     if MODE in top:
-        perms["defaultMode"] = "default" if top[MODE][0] == "manual" else top[MODE][0]
+        perms["defaultMode"] = top[MODE][0]
     if rules["hard_deny"]:
         raw["autoMode"] = {"hard_deny": list(rules["hard_deny"])}
     raw.update({key[0]: value for key, (value, _) in top.items() if len(key) == 1})
     if off is not None:
-        raw["disableAllHooks"] = True
+        raw["disableAllHooks"] = True  # also stands for hooksEnabled: false
     elif hooks:
         raw["hooks"] = {}
-        for event, matcher, command in hooks:
-            handler = {"type": "command", "command": command}
+        for event, matcher, command, is_async in hooks:
+            handler: dict[str, Any] = {"type": "command", "command": command}
+            if is_async:
+                handler["async"] = True
             raw["hooks"].setdefault(event, []).append({"matcher": matcher, "hooks": [handler]})
     h.config = HarnessConfig(
         root=user_dir,
@@ -362,7 +391,7 @@ def _combine(h: EffectiveHarness, layers: dict[str, dict[str, Any]], user_dir: P
         default_mode=str(perms.get("defaultMode", "default")),
         deny=list(rules["deny"]),
         allow=list(rules["allow"]),
-        env=dict(raw.get("env", {})),
+        env={str(k): str(v) for k, v in raw.get("env", {}).items()},
         hard_deny=list(rules["hard_deny"]),
         hooks=flatten_hooks(raw.get("hooks")),
         rule_files=_inventory_dir(user_dir / "rules", ".md"),
@@ -373,5 +402,5 @@ def _combine(h: EffectiveHarness, layers: dict[str, dict[str, Any]], user_dir: P
     )
     h.rule_origins = {(kind, rule): o for kind, group in rules.items() for rule, o in group.items()}
     h.mode_origin = top[MODE][1] if MODE in top else None
-    h.hook_origins = [hooks[(x.event, x.matcher, x.command)] for x in h.config.hooks]
+    h.hook_origins = [hooks[(x.event, x.matcher, x.command, x.async_hook)] for x in h.config.hooks]
     h.hooks_off = off
