@@ -57,7 +57,15 @@ def _env(value: object) -> bool:
 
 
 def _hooks(value: object) -> bool:
-    return isinstance(value, dict) and all(isinstance(v, list) for v in value.values())
+    return isinstance(value, dict) and all(
+        isinstance(v, list) and all(isinstance(g, dict) for g in v) for v in value.values()
+    )
+
+
+def _worktree(value: object) -> bool:
+    if isinstance(value, dict):
+        return bool(value) and isinstance(value.get("enabled", True), bool)
+    return isinstance(value, bool)
 
 
 def _positive(value: object, kinds: tuple[type, ...]) -> bool:
@@ -74,8 +82,8 @@ _TABLE: dict[Key, tuple[Callable[[Any], bool], str, tuple[str, ...]]] = {
     ("autoMode", "hard_deny"): (_strs, "join", (USER,)),
     ENV: (_env, "top", _ALL),
     HOOKS: (_hooks, "join", _ALL),
-    ("worktree",): (lambda v: isinstance(v, bool | dict), "top", _ALL),
-    ("skillListingBudgetFraction",): (lambda v: _positive(v, (int, float)), "top", _ALL),
+    ("worktree",): (_worktree, "top", _ALL),
+    ("skillListingBudgetFraction",): (lambda v: _positive(v, (int, float)) and v <= 1, "top", _ALL),
     ("maxSkillDescriptionChars",): (lambda v: _positive(v, (int,)), "top", _ALL),
     SWITCH: (lambda v: isinstance(v, bool), "switch", _ALL),
 }
@@ -118,12 +126,12 @@ def _check_project(project: Path, home_dir: Path) -> None:
     marker = project / ".git"
     enclosing: Path | None = None
     for parent in () if marker.exists() else project.parents:
-        if parent == home_dir:
+        if parent.samefile(home_dir):  # also on a case-insensitive disk
             break  # a repository rooted at the home folder does not count
         if (parent / ".git").exists():
             enclosing = parent
             break
-    if project == home_dir:
+    if project.samefile(home_dir):
         msg = f"{project} is the home folder; scan one project folder inside it."
     elif marker.is_file():
         msg = f"{project} is a linked worktree; scan the repository's main checkout."
@@ -141,7 +149,9 @@ def _refuse(token: str) -> None:
 def _read(path: Path, label: str) -> tuple[dict[str, Any], tuple[int, int]] | None:
     """Read one settings file as a plain, size-limited, regular file; ``None`` if missing."""
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)  # a FIFO must not block the open
+        fd = os.open(
+            path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
+        )  # a FIFO must not block the open
     except (FileNotFoundError, NotADirectoryError):
         return None
     except OSError as exc:
@@ -212,14 +222,19 @@ def _full_handlers(section: dict[str, Any]) -> list[tuple[str, str, str]]:
     found: list[tuple[str, str, str]] = []
     for event, groups in section.items():
         for group in groups:
-            handlers = group.get("hooks") if isinstance(group, dict) else None
+            handlers = group.get("hooks")
             matcher = group.get("matcher", "")
             if not isinstance(handlers, list) or not isinstance(matcher, str):
                 continue
             for h in handlers:
                 cmd = h.get("command") if isinstance(h, dict) else None
                 full = isinstance(cmd, str) and bool(cmd.strip()) and h.get("type") == "command"
-                if full and not {"if", "async", "asyncRewake"} & h.keys():
+                plain = (
+                    not {"if", "args"} & h.keys()
+                    and not h.get("async")
+                    and not h.get("asyncRewake")
+                )
+                if full and plain:
                     found.append((event, matcher, cmd))
     return found
 
@@ -297,7 +312,8 @@ def _fold(h: EffectiveHarness, layers: dict[str, dict[str, Any]]) -> tuple[Any, 
             elif how == "switch":
                 flags[source] = (value, origin)
             elif how == "top":
-                top[key] = (value, origin)
+                merged = {**top[key][0], **value} if key == ENV and key in top else value
+                top[key] = (merged, origin)  # env is merged per variable (settings reference)
             else:
                 adds = _full_handlers(value) if key == HOOKS else value
                 for item in adds:

@@ -158,12 +158,19 @@ class HookSwitch(Sandbox):
         self.assertEqual(found.config.hooks, [])
         self.assertIn("live check", found.notes[0])
 
+    def test_an_explicit_false_async_flag_still_counts(self):
+        plain = {"type": "command", "command": "guard.sh", "async": False}
+        self.write(USER, {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [plain]}]}})
+        self.assertEqual(len(self.load().config.hooks), 1)
+
     def test_only_full_command_handlers_count(self):
         prompt = {"type": "prompt", "command": "guard.sh"}
         late = {"type": "command", "command": "guard.sh", "if": "Bash(rm *)"}
         quiet = {"type": "command", "command": "guard.sh", "async": True}
+        args = {"type": "command", "command": "python3", "args": ["a.py"]}
         self.write(
-            USER, {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [prompt, late, quiet]}]}}
+            USER,
+            {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [prompt, late, quiet, args]}]}},
         )
         self.assertEqual(self.load().config.hooks, [])
 
@@ -188,9 +195,16 @@ class Stack(Sandbox):
         self.assertFalse(_worktree_isolated(config))
 
     def test_other_keys_are_won_whole(self):
-        self.write(USER, {"env": {"MAX_MCP_OUTPUT_TOKENS": "100"}})
-        self.write(LOCAL, {"env": {"OTHER": "1"}})
-        self.assertEqual(self.load().config.env, {"OTHER": "1"})
+        self.write(USER, {"worktree": {"enabled": True}, "maxSkillDescriptionChars": 9})
+        self.write(LOCAL, {"worktree": {"baseRef": "head"}})
+        raw = self.load().config.raw_settings
+        self.assertEqual(raw["worktree"], {"baseRef": "head"})
+        self.assertEqual(raw["maxSkillDescriptionChars"], 9)
+
+    def test_env_merges_per_variable_and_local_wins_a_name(self):
+        self.write(USER, {"env": {"CLAUDE_CODE_SUBAGENT_MODEL": "m", "A": "1"}})
+        self.write(LOCAL, {"env": {"A": "2"}})
+        self.assertEqual(self.load().config.env, {"CLAUDE_CODE_SUBAGENT_MODEL": "m", "A": "2"})
 
     def test_hard_deny_is_user_only(self):
         self.write(USER, {"autoMode": {"hard_deny": ["a"]}})
@@ -281,6 +295,10 @@ class Refusals(Sandbox):
             "env": {"env": {"A": 1}},
             "hooks": {"hooks": {"PreToolUse": {}}},
             "worktree": {"worktree": None},
+            "worktree empty": {"worktree": {}},
+            "worktree enabled": {"worktree": {"enabled": "false"}},
+            "skillListingBudgetFraction 50": {"skillListingBudgetFraction": 50},
+            "hook group": {"hooks": {"PreToolUse": ["x"]}},
             "skillListingBudgetFraction": {"skillListingBudgetFraction": True},
             "maxSkillDescriptionChars": {"maxSkillDescriptionChars": 1.5},
             "disableAllHooks": {"disableAllHooks": None},
@@ -288,7 +306,7 @@ class Refusals(Sandbox):
         for key, data in cases.items():
             with self.subTest(key=key):
                 self.write(LOCAL, data)
-                self.refused(key, ".claude/settings.local.json")
+                self.refused(key.split()[0], ".claude/settings.local.json")
 
     def test_parent_object_of_a_table_key(self):
         self.write(USER, {"permissions": None})
