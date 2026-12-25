@@ -20,7 +20,8 @@ All notable changes to Harness Scorecard are documented here. The format follows
   (organization settings, command-line settings, plugins, environment, folder trust) are named.
   `disableAllHooks` in the local file decides; a user `true` against a shared `false` is not
   resolved (the docs and a live check disagree), so hooks count as off. Anything Claude Code would
-  ignore or hold back, or a value of the wrong type, never raises the grade.
+  ignore or hold back, a key no check reads, or a value of the wrong type, never raises the grade
+  and is listed as ignored. Only full command handlers count as hooks.
   Output without the option is byte-identical to 1.14.0. Rubric version is unchanged (1.9.0).
 
 ## [1.14.0] - 2026-12-24

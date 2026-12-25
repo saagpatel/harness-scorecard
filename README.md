@@ -226,15 +226,25 @@ harness-scorecard fleet ~/Projects/* --effective             # worst project fir
 - The report names the file and key that weaken the grade most. It finds them by removing one
   source at a time and grading again. A strong home setup alone is an A; one project line that
   turns hooks off is an F, and the report says which line.
-- List keys combine across files: deny, allow, ask, `additionalDirectories` and hooks. A hook
-  named in several files runs once and is listed once per file. For single-value keys the
-  order is project local, then shared project, then user ([Claude Code settings
-  precedence](https://code.claude.com/docs/en/settings.md#settings-precedence)). A value of
-  the wrong type, or a mode Claude Code does not know, earns nothing.
+- Only the settings the checks read are admitted: `permissions.deny`, `permissions.allow`,
+  `permissions.defaultMode`, `autoMode.hard_deny`, `env`, `hooks`, `worktree`,
+  `skillListingBudgetFraction` and `maxSkillDescriptionChars`. Every other key, a value of the
+  wrong shape and a `null` are listed as ignored with file and key and earn no credit. Rule
+  lists combine across files; other values follow the order project local, then shared project,
+  then user ([Claude Code settings
+  precedence](https://code.claude.com/docs/en/settings.md#settings-precedence)).
+- A hook counts only as a full command handler (`type: command`, a command string, no `if`,
+  boolean `async` flags; `asyncRewake` counts as background). A hook named in several files runs
+  once and is listed once per file.
+- A file with a wrong-typed rule list, `env`, `hooks`, parent object or hook switch is one Claude
+  Code would reject. It counts only where it weakens the setup (allow rules, env,
+  `bypassPermissions`, hooks off), never for credit. Keys outside the list above are not
+  schema-checked.
 - `permissions.defaultMode` of `bypassPermissions` or `auto` in a project file is listed as
   ignored, because Claude Code does not apply it from there.
-- Allow rules, `additionalDirectories` and `env` values from the shared project file are listed
-  as "only if trusted" and never count toward the grade ([workspace
+- Allow rules and `env` values from the shared project file are listed as "only if trusted" and
+  never count toward the grade; a shared env value that differs from a lower one removes the
+  lower one, so it cannot keep credit it may have lost ([workspace
   trust](https://code.claude.com/docs/en/permissions.md#project-allow-rules-and-workspace-trust)).
   `autoMode` is read only from user settings; from a project file it is listed as ignored.
 - The local file is read from the git repository root, or the main checkout's root inside a
@@ -245,11 +255,12 @@ harness-scorecard fleet ~/Projects/* --effective             # worst project fir
   credit.
 - Not read, and named in every report: organization (managed) settings, command-line
   `--settings`, plugins and their hooks, environment variables, and whether the folder is
-  trusted. The rules were checked against Claude Code 2.1.357.
+  trusted, and whether the local file is tracked by git. The rules were checked against Claude Code 2.1.357.
 - `disableAllHooks`: when the local file sets it, that value decides (the hooks page and a live
   check agree). Otherwise the hooks page says shared beats user, but a live check on 2.1.357
   saw a user `true` beat a shared `false`. In that one case hooks count as off and a note says
-  so. A value that is not true or false counts as off.
+  so. A switch (`disableAllHooks`, `hooksEnabled`) that is present and not a valid "on",
+  `null` included, counts as off.
 - If no single file explains the grade, for example two files both turn hooks off, the report
   says so instead of naming one.
 
