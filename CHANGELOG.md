@@ -6,6 +6,21 @@ All notable changes to Harness Scorecard are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.15.0] - 2026-12-24
+
+### Added
+
+- **`scan --effective` and `fleet --effective`** grade the settings a Claude Code session in a
+  project folder really combines: home (`--home`, default `~/.claude`), shared project and
+  project local. Every rule, hook and mode names its source file and key in console, JSON,
+  HTML and SARIF. The report names the file and key that weaken the grade most, found by
+  removing one source at a time and grading again. `fleet --effective` ranks projects worst
+  first. Project `bypassPermissions` and `auto` modes are shown as ignored; shared-project
+  allow rules are shown as "only if trusted" and never raise the grade. Sources not read
+  (organization settings, command-line settings, plugins, environment, folder trust) are named.
+  A true and a false `disableAllHooks` in different files are not resolved: hooks count as off.
+  Output without the option is byte-identical to 1.14.0. Rubric version is unchanged (1.9.0).
+
 ## [1.14.0] - 2026-12-24
 
 **Why your grade may drop.** This release moves the rubric from 1.4.0 (what 1.13.1 shipped) to

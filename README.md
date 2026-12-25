@@ -209,6 +209,43 @@ Each harness is graded with its own auto-discovered policy. `--min-grade` (defau
 below the bar — drop it in CI to keep a whole team's harnesses above a floor.
 If any requested path cannot be graded, `fleet` still prints the partial report and exits `2`.
 
+### Grade the settings a session really uses
+
+`scan ~/.claude` grades one folder. A real Claude Code session also reads the project's shared
+`.claude/settings.json` and its local `.claude/settings.local.json`. `--effective` combines them
+the way Claude Code does and gives one grade for the project:
+
+```bash
+harness-scorecard scan ~/Projects/app --effective            # home defaults to ~/.claude
+harness-scorecard scan ~/Projects/app --effective --home ~/.claude --format json
+harness-scorecard fleet ~/Projects/* --effective             # worst project first
+```
+
+- Every rule, hook and permission mode in the console, JSON, HTML and SARIF output names its
+  source file and key, for example `.claude/settings.json disableAllHooks`.
+- The report names the file and key that weaken the grade most. It finds them by removing one
+  source at a time and grading again. A strong home setup alone is an A; one project line that
+  turns hooks off is an F, and the report says which line.
+- Deny rules and hooks from all files combine. For single-value keys the order is project
+  local, then shared project, then user ([Claude Code settings
+  precedence](https://code.claude.com/docs/en/settings.md#settings-precedence)).
+- `permissions.defaultMode` of `bypassPermissions` or `auto` in a project file is listed as
+  ignored, because Claude Code does not apply it from there.
+- Allow rules from the shared project file are listed as "only if trusted" and never count
+  toward the grade ([workspace
+  trust](https://code.claude.com/docs/en/permissions.md#project-allow-rules-and-workspace-trust)).
+- The local file is read from the git repository root, or the main checkout's root inside a
+  worktree, as Claude Code does. The shared file is the one in the folder you pass.
+- Not read, and named in every report: organization (managed) settings, command-line
+  `--settings`, plugins and their hooks, environment variables, and whether the folder is
+  trusted. The rules were checked against Claude Code 2.1.357.
+- If `disableAllHooks` is true in one file and false in another, the report does not pick a
+  winner: the hooks page and a live check disagreed on 2.1.357, so hooks count as off and a
+  note says so.
+
+Without `--effective`, output is unchanged. `--effective` grades Claude Code settings only;
+the rules inventory, agents and skills still come from the home folder.
+
 ### Audit your own stated guarantees
 
 The rubric grades against *our* expectations. `claims` grades against *yours*: it parses
@@ -379,7 +416,7 @@ with `approval_policy = "never"`. Console, JSON, HTML, SARIF, and summary scorec
 
 ## Status
 
-Version 1.14.0 uses rubric 1.9.0.
+Version 1.15.0 uses rubric 1.9.0.
 `harness-scorecard --version` shows both the installed package version and its rubric.
 CI tests Python 3.12 through 3.15.
 
