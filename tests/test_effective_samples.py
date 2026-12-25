@@ -74,7 +74,9 @@ class TestEffectiveSamples(unittest.TestCase):
         with tmp:
             commands = [hook.command for hook in eff.config.hooks]
             self.assertEqual(commands, ["echo user", "echo project", "echo local"])
-            self.assertEqual([o.scope for o in eff.hook_origins], ["user", "shared", "local"])
+            self.assertEqual(
+                [o.scope for group in eff.hook_origins for o in group], ["user", "shared", "local"]
+            )
 
     def test_project_line_turning_hooks_off_gives_f_and_is_named(self) -> None:
         tmp, eff = _load("hooks-off-by-project")
