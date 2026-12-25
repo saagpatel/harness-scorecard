@@ -108,15 +108,25 @@ class DocumentedSamples(Sandbox):
         self.assertEqual(found.config.default_mode, "default")
         self.assertEqual(len(found.ignored), 1)
 
-    def test_6_hooks_join(self):
-        """hooks.md: hook entries join across files; one handler named twice runs once."""
+    def test_6_hooks_join_but_project_hooks_wait_for_trust(self):
+        """hooks.md: hook entries join across files, and settings hooks wait for folder trust."""
         same = {"matcher": "Bash", "hooks": [{"type": "command", "command": "guard.sh"}]}
         other = {"matcher": "Read", "hooks": [{"type": "command", "command": "read.sh"}]}
-        self.write(USER, {"hooks": {"PreToolUse": [same]}})
+        self.write(USER, {"hooks": {"PreToolUse": [same, same]}})
+        self.write(SHARED, {"hooks": {"PreToolUse": [other]}})
         self.write(LOCAL, {"hooks": {"PreToolUse": [same, other]}})
         found = self.load()
-        self.assertEqual([h.command for h in found.config.hooks], ["guard.sh", "read.sh"])
-        self.assertEqual([o.source for o in found.hook_origins[0]], [USER, LOCAL])
+        self.assertEqual([h.command for h in found.config.hooks], ["guard.sh"])
+        self.assertEqual([o.source for o in found.hook_origins[0]], [USER])
+        waiting = [(o.source, text) for o, text in found.only_if_trusted]
+        self.assertIn((SHARED, "PreToolUse [Read] read.sh"), waiting)
+        self.assertEqual(len(waiting), 3)
+
+    def test_a_shared_hook_is_the_only_guard_and_earns_no_credit(self):
+        guard = {"matcher": "Bash", "hooks": [{"type": "command", "command": "bash-egress-guard"}]}
+        self.write(SHARED, {"hooks": {"PreToolUse": [guard]}})
+        config = self.load().config
+        self.assertFalse(config.has_hook("PreToolUse", "bash-egress-guard", matcher="Bash"))
 
     def test_7_project_turns_hooks_off(self):
         """hooks.md: disableAllHooks true in a project file switches every hook off."""
@@ -161,8 +171,18 @@ class HookSwitch(Sandbox):
         self.write(USER, {"hooks": {"PostToolUse": [{"hooks": [quiet]}]}})
         self.assertEqual([h.async_hook for h in self.load().config.hooks], [True])
 
+    def test_async_rewake_runs_in_the_background_so_it_is_not_blocking(self):
+        rewake = {"type": "command", "command": "git-safety.sh", "asyncRewake": True}
+        self.write(USER, {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [rewake]}]}})
+        self.assertEqual([h.async_hook for h in self.load().config.hooks], [True])
+
+    def test_hooks_enabled_is_decided_by_the_highest_file_that_sets_it(self):
+        self.write(USER, {"hooksEnabled": False, "hooks": {"Stop": [self.hook]}})
+        self.write(LOCAL, {"hooksEnabled": True})
+        self.assertEqual(len(self.load().config.hooks), 1)
+
     def test_hooks_enabled_false_turns_hooks_off(self):
-        self.write(USER, {"hooksEnabled": False, "hooks": {"Stop": [{"hooks": [self.hook]}]}})
+        self.write(USER, {"hooksEnabled": False, "hooks": {"Stop": [self.hook]}})
         found = self.load()
         self.assertEqual(found.config.hooks, [])
         self.assertEqual(found.hooks_off, Origin(USER, ("hooksEnabled",)))
@@ -204,10 +224,13 @@ class Stack(Sandbox):
         self.assertEqual(raw["worktree"], {"baseRef": "head"})
         self.assertEqual(raw["maxSkillDescriptionChars"], 9)
 
-    def test_env_merges_per_variable_and_local_wins_a_name(self):
-        self.write(USER, {"env": {"CLAUDE_CODE_SUBAGENT_MODEL": "m", "A": "1"}})
-        self.write(LOCAL, {"env": {"A": "2"}})
-        self.assertEqual(self.load().config.env, {"CLAUDE_CODE_SUBAGENT_MODEL": "m", "A": "2"})
+    def test_project_env_waits_but_the_penalty_variable_counts(self):
+        self.write(USER, {"env": {"A": "1", "B": "1"}})
+        self.write(SHARED, {"env": {"A": "2", "B": "1", "DISABLE_TELEMETRY": "1"}})
+        self.write(LOCAL, {"env": {"CLAUDE_CODE_SUBAGENT_MODEL": "m"}})
+        found = self.load()  # a project value that differs from the user's removes the credit
+        self.assertEqual(found.config.env, {"B": "1", "CLAUDE_CODE_SUBAGENT_MODEL": "m"})
+        self.assertEqual(len(found.only_if_trusted), 3)
 
     def test_hard_deny_string_gives_one_rule_per_line_with_the_user_file_as_source(self):
         self.write(USER, {"autoMode": {"hard_deny": "a\n  b  \n\n"}})
@@ -284,6 +307,8 @@ class Refusals(Sandbox):
             "hooks command": {"hooks": {"PreToolUse": [{"hooks": [{"command": 5}]}]}},
             "hooks list": {"hooks": {"PreToolUse": [{"hooks": {}}]}},
             "env null": {"env": {"A": None}},
+            "hooks async string": {"hooks": {"Stop": [{"hooks": [{"async": "true"}]}]}},
+            "hooks async null": {"hooks": {"Stop": [{"hooks": [{"asyncRewake": None}]}]}},
             "skillListingBudgetFraction": {"skillListingBudgetFraction": True},
             "maxSkillDescriptionChars": {"maxSkillDescriptionChars": 1.5},
             "disableAllHooks": {"disableAllHooks": None},

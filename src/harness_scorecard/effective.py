@@ -6,13 +6,21 @@ outside any repository. Everything else is refused (exit 2) with file and key: a
 linked worktree, the home folder, two sources that are one file, bad JSON, a wrong type (null
 included) under a key the checks read, a file over 1 MB, a folder or FIFO in place of a file.
 
-Rules (Claude Code 2.1.357, https://code.claude.com/docs/en/ settings.md and hooks.md): local
-beats shared beats user; lists join, any other key is won whole by the highest file (``env`` merges
-per variable); project ``auto`` and ``bypassPermissions`` are ignored; shared allow rules and
-``env`` wait for folder trust; ``autoMode`` is user-only. ``disableAllHooks``: a live check saw a
-user ``true`` beat a shared ``false``, so a ``true`` in shared or user turns hooks off unless local
-sets the switch. ``hooksEnabled: false`` also turns hooks off, as in the existing loader.
-Read-only.
+One rule for every key: credit goes only to what an untrusted session in this folder surely
+runs or applies. What waits for folder trust is listed in ``only_if_trusted`` and earns nothing:
+shared ``permissions.allow``, and the hooks and ``env`` of both project files (the docs name
+allow rules and env; they do not say hooks in the shared file wait, so they get no credit; a
+tracked local file is repository-supplied and git is not run). What weakens counts at once,
+trusted or not: ``disableAllHooks`` and ``hooksEnabled: false`` anywhere, and the penalty
+variable ``CLAUDE_CODE_SUBAGENT_MODEL``. Deny rules apply at once.
+
+Other rules (Claude Code 2.1.357, https://code.claude.com/docs/en/ settings.md, hooks.md):
+local beats shared beats user; lists join, any other key is won whole by the highest file
+(``env`` merges per variable); project ``auto`` and ``bypassPermissions`` are ignored;
+``autoMode`` is user-only. ``disableAllHooks``: a live check saw a user ``true`` beat a shared
+``false``, so a ``true`` in shared or user turns hooks off unless local sets the switch.
+``hooksEnabled`` is not in the docs; the highest file that sets it decides, as in the existing
+loader. Read-only.
 """
 
 from __future__ import annotations
@@ -47,6 +55,7 @@ MODE, ALLOW, ENV, HOOKS, SWITCH = (
     ("disableAllHooks",),
 )
 _MODES = ("default", "manual", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions")
+PENALTY_ENV = "CLAUDE_CODE_SUBAGENT_MODEL"  # the one env variable that only costs grade
 OFF = ("hooksEnabled",)  # not in the docs; the existing loader honors false as "hooks off"
 
 
@@ -70,8 +79,13 @@ def _group_ok(group: object) -> bool:
     return (
         isinstance(group.get("matcher", ""), str)
         and isinstance(handlers, list)
-        and all(isinstance(h, dict) and isinstance(h.get("command", ""), str) for h in handlers)
+        and all(isinstance(h, dict) and _handler_ok(h) for h in handlers)
     )
+
+
+def _handler_ok(handler: Any) -> bool:
+    flags = (handler.get(k, False) for k in ("async", "asyncRewake"))
+    return isinstance(handler.get("command", ""), str) and all(isinstance(f, bool) for f in flags)
 
 
 def _hooks(value: object) -> bool:
@@ -237,10 +251,16 @@ def _lines(value: list[str] | str) -> list[str]:
 def _full_handlers(section: dict[str, Any]) -> list[tuple[str, str, str, bool]]:
     """Command handlers a session runs: (event, matcher, command, async).
 
-    Counted: ``type`` command (or absent) with a non-empty command, no ``if`` and no ``args``.
+    Counted: ``type`` command (or absent, as in the shipped example), a non-empty command, no
+    ``if``, no ``args``.
     """
     return [
-        (event, group.get("matcher", ""), h["command"], h.get("async") is True)
+        (
+            event,
+            group.get("matcher", ""),
+            h["command"],
+            bool(h.get("async") or h.get("asyncRewake")),
+        )
         for event, groups in section.items()
         for group in groups
         for h in group.get("hooks", [])
@@ -302,6 +322,21 @@ def load_effective(
     return harness
 
 
+def _wait(h: EffectiveHarness, origin: Origin, value: Any, top: dict[Key, Any]) -> None:
+    """File a value that waits for trust (it earns nothing); a penalty variable counts."""
+    if origin.key == HOOKS:
+        waits = [f"{e} [{m or '*'}] {c}" for e, m, c, _ in _full_handlers(value)]
+    else:
+        waits = [n for n in value if n != PENALTY_ENV]
+    h.only_if_trusted.extend((origin, text) for text in waits)
+    if origin.key == ENV and ENV in top:
+        # A project value may replace the user's (an untrusted `-p` run uses it): no credit.
+        kept = {k: v for k, v in top[ENV][0].items() if value.get(k, v) == v}
+        top[ENV] = ({**kept, **{k: v for k, v in value.items() if k == PENALTY_ENV}}, origin)
+    elif origin.key == ENV and PENALTY_ENV in value:
+        top[ENV] = ({PENALTY_ENV: value[PENALTY_ENV]}, origin)
+
+
 def _fold(h: EffectiveHarness, layers: dict[str, dict[str, Any]]) -> tuple[Any, Any, Any, Any]:
     """Fold the kept sources, lowest to highest: (rules, hooks, top values, switches)."""
     rules: dict[str, dict[str, list[Origin]]] = {"deny": {}, "allow": {}, "hard_deny": {}}
@@ -318,8 +353,8 @@ def _fold(h: EffectiveHarness, layers: dict[str, dict[str, Any]]) -> tuple[Any, 
                 h.ignored.append((origin, "read from user settings only"))
             elif key == MODE and source != USER and value in ("auto", "bypassPermissions"):
                 h.ignored.append((origin, f"{value} does not take effect from project files"))
-            elif source == SHARED and key in (ALLOW, ENV):
-                h.only_if_trusted.extend((origin, name) for name in value)
+            elif (key == ALLOW and source == SHARED) or (key in (HOOKS, ENV) and source != USER):
+                _wait(h, origin, value, top)
             elif how == "switch":
                 flags[source, key] = (value, origin)
             elif how == "top":
@@ -339,12 +374,13 @@ def _hooks_off(
 ) -> Origin | None:
     """Where hooks are switched off.
 
-    ``hooksEnabled: false`` anywhere turns them off. For ``disableAllHooks`` the local file
-    decides when it sets the switch; otherwise a ``true`` in shared or user does.
+    ``hooksEnabled: false`` in the highest file that sets it turns them off. For
+    ``disableAllHooks`` the local file decides when it sets the switch; otherwise a ``true`` in
+    shared or user does.
     """
-    for (_, key), (value, origin) in flags.items():
-        if key == OFF and value is False:
-            return origin
+    switched = [(value, origin) for (_, key), (value, origin) in flags.items() if key == OFF]
+    if switched and switched[-1][0] is False:  # the highest file that sets it decides
+        return switched[-1][1]
     local = flags.get((LOCAL, SWITCH))
     if local is not None:
         return local[1] if local[0] else None
