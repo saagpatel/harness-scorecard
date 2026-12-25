@@ -69,6 +69,26 @@ class EffectiveCli(Sandbox):
         lines = [line.strip() for line in console.splitlines()]
         self.assertEqual(sum(line.startswith("Home alone:") for line in lines), 1)
 
+    def test_project_values_appear_in_none_of_the_four_outputs(self):
+        marker = "MARKER-pw-hunter2@host.example"
+        self.settings(env={"DISABLE_TELEMETRY": "1"})
+        self.write(
+            LOCAL,
+            {
+                "permissions": {"deny": [f"Bash(curl {marker})"]},
+                "env": {"DISABLE_TELEMETRY": marker},
+                "model": marker,
+            },
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = [str(Path(tmp) / name) for name in ("r.html", "r.sarif")]
+            _, console, _ = self.scan("--html", paths[0], "--sarif", paths[1])
+            _, as_json, _ = self.scan("--format", "json")
+            texts = [console, as_json, *(Path(p).read_text(encoding="utf-8") for p in paths)]
+        self.assertIn("1 deny rule added", console)
+        for text in texts:
+            self.assertNotIn("MARKER", text)
+
     def test_a_claude_folder_is_not_a_project(self):
         code, _, err = run_cli(["scan", str(self.project / ".claude"), "--effective"])
         self.assertEqual((code, ".claude folder" in err), (2, True))

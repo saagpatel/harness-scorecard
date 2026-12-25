@@ -20,6 +20,7 @@ from harness_scorecard.effective import (
     EffectiveHarness,
     load_effective,
 )
+from harness_scorecard.effective_render import clean
 from harness_scorecard.introspect import detect_evidence
 from harness_scorecard.models import EffectiveReport, Scorecard, SourceEntry, Weakening, grade_rank
 from harness_scorecard.policy import EMPTY_POLICY
@@ -102,10 +103,10 @@ def grade_effective(
     eff = load_effective(project, home=home)
     card = _score(eff.config, policy, credit_detected=credit_detected)
     home_card = _score(load_harness(eff.config.root), policy, credit_detected=credit_detected)
-    card.harness_path = redact_path(str(eff.project))
+    card.harness_path = clean(redact_path(str(eff.project)))
     card.effective = EffectiveReport(
         claude_code_version=CLAUDE_CODE_VERSION,
-        project=redact_path(str(eff.project)),
+        project=clean(redact_path(str(eff.project))),
         home_grade=home_card.grade,
         home_score=home_card.overall_score,
         applied=[SourceEntry(c.file, c.key, c.text) for c in eff.applied],
