@@ -3,16 +3,23 @@
 The grade is :func:`load_effective` scored like any harness. The weakening change is found by
 leaving one applied project key out at a time and grading again; the change whose removal raises
 the grade most is named (a deny rule only raises the grade, so deny keys are not candidates).
-Nothing is written; every regrade is an in-memory load of the same files.
+Nothing is written.
 """
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from harness_scorecard.checks import ALL_CHECKS
 from harness_scorecard.discovery import load_harness
-from harness_scorecard.effective import CLAUDE_CODE_VERSION, EffectiveHarness, load_effective
+from harness_scorecard.effective import (
+    CLAUDE_CODE_VERSION,
+    LOCAL,
+    SHARED,
+    EffectiveHarness,
+    load_effective,
+)
 from harness_scorecard.introspect import detect_evidence
 from harness_scorecard.models import EffectiveReport, Scorecard, SourceEntry, Weakening, grade_rank
 from harness_scorecard.policy import EMPTY_POLICY
@@ -25,6 +32,7 @@ if TYPE_CHECKING:
     from harness_scorecard.discovery import HarnessConfig
     from harness_scorecard.policy import Policy
 
+_HOOK_KEYS = ("disableAllHooks", "hooksEnabled")
 NOT_READ = (
     "organization (managed) settings",
     "command-line --settings",
@@ -40,6 +48,8 @@ NOT_READ = (
 
 def _score(config: HarnessConfig, policy: Policy, *, credit_detected: bool) -> Scorecard:
     hooks = config.hooks
+    if not hooks:  # no hook runs, so no dispatcher can earn a credit
+        policy = replace(policy, dispatcher_credits=())
     detected = detect_evidence(config.root, hooks, ALL_CHECKS) if hooks else {}
     return score_harness(
         config, ALL_CHECKS, policy, detected=detected, credit_detected=credit_detected
@@ -60,13 +70,23 @@ def find_weakening(
 ) -> list[Weakening]:
     """Applied project keys whose removal raises the grade or score, biggest gain first."""
     found: list[tuple[tuple[int, float], Weakening]] = []
-    for change in dict.fromkeys(
-        (c.file, c.key) for c in eff.applied if c.key != "permissions.deny"
-    ):
-        without = load_effective(eff.project, home=home, without={change})
-        card = _score(without.config, policy, credit_detected=credit_detected)
+    groups: dict[str, list[str]] = {}
+    for change in eff.applied:
+        if change.key != "permissions.deny":  # deny rules only raise the grade
+            group = "hooks" if change.key in _HOOK_KEYS else change.key
+            groups.setdefault(group, []).append(change.key)
+    for keys in groups.values():  # leave one key out of both files, the two hook switches as one
+        without = {(file, key) for file in (SHARED, LOCAL) for key in keys}
+        card = _score(
+            load_effective(eff.project, home=home, without=without).config,
+            policy,
+            credit_detected=credit_detected,
+        )
+        first = next(c for c in eff.applied if c.key == keys[0])
         if _rank(card) > _rank(base):
-            found.append((_rank(card), Weakening(*change, card.grade, card.overall_score)))
+            found.append(
+                (_rank(card), Weakening(first.file, first.key, card.grade, card.overall_score))
+            )
     found.sort(key=lambda item: item[0], reverse=True)
     return [weakening for _, weakening in found]
 
