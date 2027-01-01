@@ -70,8 +70,8 @@ UNKNOWN results are shown and left out of the score.
 ### Scans that now stop instead of printing a grade
 
 - A settings file that can't be read, is not valid JSON or is not a JSON object ends the scan with
-  exit 2. 1.13.1 graded most such files as if they were empty. A wrong type under a single key is
-  refused only with `--effective`.
+  exit 2. 1.13.1 graded most such files as if they were empty. Wrong types under single
+  keys are not refused, except for some keys with `--effective`.
 - So does a settings file or `hooks.json` that contains `NaN` or `Infinity`. A Codex `hooks.json` is
   not read, and so not checked, while Codex hooks are switched off in `config.toml`.
 - `fleet` exits 2 when one of the folders could not be graded. It still prints the others.
@@ -89,8 +89,9 @@ UNKNOWN results are shown and left out of the score.
 - With `--effective`, only the home folder's `settings.json` counts. Its `settings.local.json` is
   read by Claude Code only in sessions started in the home folder, so it earns nothing and the
   report says so. A home folder that has only the local file is refused.
-- `--effective` refuses a home or project settings file with a wrong value type under a key it
-  uses. It does not check Claude Code's full settings schema, and the report says that.
+- `--effective` refuses a home or project settings file with a wrong value type under most keys it
+  uses, but not all: a hook with `"async": "true"` as text is read as not `async`. It does not check
+  Claude Code's full settings schema, and the report says that.
 - `diff` warns when the two reports used different rubrics, in text and in JSON.
 
 ### Fixed
