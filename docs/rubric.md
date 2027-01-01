@@ -471,9 +471,10 @@ Retired check IDs: `HS-D10-03`, `CDX-D7-03`, `CDX-D7-04`, and `CDX-D7-05` remain
 Rubric 1.9.2 reads deny rules for a whole tool as Claude Code documents them, without new checks or
 weights. `Tool`, `Tool(*)` and a name with `*`, such as `*McpResource*`, cover every use of a tool.
 Before, only some checks knew `Tool(*)`, and none knew the other forms. This applies to HS-D2-02 and
-to every check that looks for a `Read` or `Bash` deny rule. The claims audit (HS-D5-04) compares the
-words of a rule with the words of a claim and is unchanged. A name that matches no tool earns
-nothing. Grades can only rise.
+to every check that looks for a `Read` or `Bash` deny rule. There, a name that matches no tool earns
+nothing. The claims audit (HS-D5-04) is unchanged: it compares the words of a rule with the words of
+a claim, does not check that the tool exists, and so can credit a rule with a mistyped name. Grades
+can only rise.
 
 Rubric 1.9.1 corrects two false readings of Claude Code settings without new checks or weights.
 Read and Edit deny paths are anchored as Claude Code documents them (see HS-D1-01), and

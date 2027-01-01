@@ -40,9 +40,10 @@ All notable changes to Harness Scorecard are documented here. The format follows
 
 - **A deny rule for a whole tool counts in every form Claude Code documents. Your grade may rise.**
   `ListMcpResourcesTool` and `ReadMcpResourceTool` now pass HS-D2-02 without `(*)` too. In the same
-  way `Read` and `Bash`, `Read(*)` and `Bash(*)`, and names with `*` such as `*McpResource*` count in
-  every check that looks for a `Read` or `Bash` deny rule. A name that matches no tool, such as
-  `Reed`, earns nothing.
+  way `Read`, `Read(*)` and `R*` count in every check that looks for a `Read` deny rule, and `Bash`,
+  `Bash(*)` and `B*` in every check that looks for a `Bash` deny rule. A name with `*` counts only
+  for the tools it matches, and a name that matches no tool, such as `Reed`, earns nothing there.
+  The claims audit (HS-D5-04) is unchanged: it compares words and does not check the tool's name.
 
 Rubric version: **1.9.2**. No checks or weights were added or changed.
 
