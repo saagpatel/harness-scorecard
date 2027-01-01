@@ -42,10 +42,12 @@ use `Read(**/.env*)`; a rule for one folder only, such as `Read(~/**/.env*)`, no
 - a deny rule for another tool, such as `Bash(cat ~/.ssh/**)` where a `Read` rule is needed;
 - `ListMcpResourcesTool` and `ReadMcpResourceTool` without `(*)` (HS-D2-02). This one is a known
   fault: Claude Code honors the bare names too. Until it is repaired, write them with `(*)`;
-- in Codex: a tool hook that covers only some tools (CDX-D3-01), and screening of only prompts or
-  only tool results (CDX-D3-02);
-- in Codex: a sandbox or approval value the scorecard does not know, which is now UNKNOWN and not a
-  pass, and a `default_permissions` profile with full access, which 1.13.1 did not read.
+- in Codex: a tool hook that covers only some tools (CDX-D3-01);
+- in Codex: injection screening on prompts only, now PARTIAL, or on `PreToolUse` only, now a fail,
+  because tool results arrive later, at `PostToolUse` (CDX-D3-02);
+- in Codex: a sandbox or approval value the scorecard does not know. It no longer counts as
+  protection (CDX-D4-01, CDX-D5-01), and a check that rests on it can become UNKNOWN;
+- in Codex: a `default_permissions` profile with full access, which 1.13.1 did not read.
 
 **Your grade can go up** because these now earn credit or no longer cost any:
 
@@ -53,6 +55,8 @@ use `Read(**/.env*)`; a rule for one folder only, such as `Read(~/**/.env*)`, no
   (HS-D4-03, HS-D4-05);
 - Codex without `max_threads` and `max_depth` is UNKNOWN instead of a fail (CDX-D7-01), because
   its default could not be settled from Codex's documents;
+- in Codex: injection screening on `PostToolUse` for all tools, a fail before, is PARTIAL on its own
+  and a pass together with prompt screening (CDX-D3-02);
 - HS-D10-03 is gone. It read a local activity database from the author's own setup. Without that
   database it never counted, so for almost everybody this changes nothing.
 
@@ -62,7 +66,8 @@ UNKNOWN results are shown and left out of the score.
 
 - A settings file that is broken, unreadable or not an object ends the scan with exit 2. 1.13.1
   graded it as if it were empty.
-- So does a settings file or `hooks.json` that contains `NaN` or `Infinity`.
+- So does a settings file or `hooks.json` that contains `NaN` or `Infinity`. A Codex `hooks.json` is
+  not read, and so not checked, while Codex hooks are switched off in `config.toml`.
 - `fleet` exits 2 when one of the folders could not be graded. It still prints the others.
 - A report that cannot be written ends with exit 2.
 - The GitHub Action fails on every unexpected exit code. 1.13.1 reported that the minimum grade was
@@ -104,13 +109,14 @@ The entry for 1.14.0 below holds the remaining fixes in detail.
 
 Prepared on December 24, 2026. There is no `v1.14.0` tag, no GitHub release and no package on PyPI.
 A copy installed straight from `main` between December 24 and the release of 1.15.0 calls itself
-1.14.0; replace it with 1.15.0.
+1.14.0; replace it with 1.15.0. `harness-scorecard --version` tells the copies apart by their rubric.
 
-Do not use it. Its secret-folder check read absolute paths the wrong way round: it accepted
-`/Users/alex/.ssh/**`, which protects nothing, and refused `//Users/alex/.ssh/**`, which does
-protect the folder, so someone with only correct `//` rules dropped to D. It also took
-`hooksEnabled: false`, which is not a Claude Code setting, for "hooks off". 1.15.0 repairs both.
-1.13.1 accepts both forms, because it only looks for the folder's name, and ignores that setting.
+Copies with rubric 1.9.0 give wrong grades. Their secret-folder check read absolute paths the wrong
+way round: it accepted `/Users/alex/.ssh/**`, which protects nothing, and refused
+`//Users/alex/.ssh/**`, which does protect the folder, so someone with only correct `//` rules
+dropped to D. They also took `hooksEnabled: false`, which is not a Claude Code setting, for
+"hooks off". Copies with rubric 1.9.1, and 1.15.0, have both repairs. 1.13.1 accepts both forms of
+the path, because it only looks for the folder's name, and ignores `hooksEnabled`.
 
 The list below is kept as a record of the work. It compares development versions, not releases:
 CDX-D7-03, CDX-D7-04, CDX-D7-05 and the routing monitor were added and removed again after 1.13.1, so
