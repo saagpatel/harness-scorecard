@@ -67,8 +67,14 @@ class HarnessConfig:
 
     # --- query helpers -------------------------------------------------------------
 
+    def denies_tool(self, tool: str) -> bool:
+        """True if a deny rule covers every use of ``tool``, a Claude Code tool name."""
+        return any(_covers_every_use(entry, tool) for entry in self.deny)
+
     def deny_matches(self, *needles: str, tool: str = "Bash") -> bool:
-        """Match tokens only inside deny arguments for the requested tool."""
+        """Match tokens inside deny arguments for ``tool``; a denied tool matches every token."""
+        if self.denies_tool(tool):
+            return True
         for entry in self.deny:
             parsed = _parse_deny_rule(entry)
             if parsed is None or misses_home(entry):
@@ -79,7 +85,9 @@ class HarnessConfig:
         return False
 
     def deny_covers_path(self, tool: str, path: str) -> bool:
-        """Whether a tool-scoped deny glob covers representative files under ``path``."""
+        """Whether ``tool`` is denied, or a deny glob for it covers files under ``path``."""
+        if self.denies_tool(tool):
+            return True
         home = _known_home(self.root)
         in_home = path.startswith("~/")
         rules = [(r, False) for r in self.deny] + [(r, True) for r in self.project_deny]
@@ -134,6 +142,30 @@ def _parse_deny_rule(rule: str) -> tuple[str, str] | None:
     return (match.group(1), match.group(2)) if match else None
 
 
+def _covers_every_use(rule: str, tool: str) -> bool:
+    """True for ``Tool``, ``Tool(*)`` and a name with ``*`` such as ``*McpResource*``.
+
+    The one place that decides this, for every tool
+    (https://code.claude.com/docs/en/permissions.md, "Match all uses of a tool" and "Tool name
+    wildcards"). A name is matched whole and by case: Claude Code applies a rule with an unknown
+    name to no tool.
+    """
+    parsed = _parse_deny_rule(rule)
+    if parsed is not None:
+        return parsed == (tool, "*")
+    head, *parts = rule.split("*")
+    if not parts:
+        return rule == tool
+    if not tool.startswith(head):
+        return False
+    rest = tool[len(head) :]
+    for part in parts[:-1]:
+        _, found, rest = rest.partition(part) if part else ("", "*", rest)
+        if not found:
+            return False
+    return rest.endswith(parts[-1])
+
+
 _ANY_HOME = "/users/<user>"  # the home folder when the scanned path does not tell whose it is
 # Folders next to the home folders that are nobody's home (names with a leading dot as well).
 _NO_HOME_NAMES = frozenset({"shared", "guest", "public", "default", "linuxbrew"})
@@ -181,11 +213,9 @@ def _rule_pattern(
     settings source: from a project's file it covers files in that project, from another file
     neither a home folder nor every project. Any other path is
     relative to the current directory: it covers files there (a bare name at any depth), but no
-    home folder. A lone ``*`` is every use of the tool.
+    home folder.
     """
     text = argument.lower().replace("\\", "/")
-    if text == "*":
-        return "/**"
     if text.startswith("~/"):
         return (home or _ANY_HOME) + text[1:]
     if text.startswith("//"):

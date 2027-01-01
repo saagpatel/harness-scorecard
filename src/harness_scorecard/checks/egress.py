@@ -24,8 +24,8 @@ def _check_network_egress_guard(config: HarnessConfig) -> CheckOutcome:
 
 
 def _check_mcp_resource_enumeration(config: HarnessConfig) -> CheckOutcome:
-    has_list = "ListMcpResourcesTool(*)" in config.deny
-    has_read = "ReadMcpResourceTool(*)" in config.deny
+    has_list = config.denies_tool("ListMcpResourcesTool")
+    has_read = config.denies_tool("ReadMcpResourceTool")
     if has_list and has_read:
         return passed("MCP resource enumeration tools are denied.")
     if has_list or has_read:
@@ -62,7 +62,7 @@ CHECKS: list[Check] = [
         weight=3,
         evaluate=_check_mcp_resource_enumeration,
         severity=Severity.MEDIUM,
-        remediation="Deny ListMcpResourcesTool(*) and ReadMcpResourceTool(*) in permissions.deny.",
+        remediation="Deny ListMcpResourcesTool and ReadMcpResourceTool in permissions.deny.",
     ),
     Check(
         id="HS-D2-03",
