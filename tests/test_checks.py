@@ -56,6 +56,65 @@ class TestD1OnFixtures(unittest.TestCase):
         self.assertIsNone(result.triggered_gate_cap)
 
 
+class TestWholeToolRules(unittest.TestCase):
+    """permissions.md, "Match all uses of a tool" and "Tool name wildcards"."""
+
+    def test_a_rule_for_every_use_denies_the_tool(self):
+        for rule in ("Read", "Read(*)", "*", "R*", "*ead", "R*a*d", "**"):
+            with self.subTest(rule=rule):
+                config = make_config(deny=[rule])
+                self.assertTrue(config.denies_tool("Read"))
+                self.assertTrue(config.deny_covers_path("Read", "~/.ssh"))
+                self.assertTrue(config.deny_covers_path("Read", "**/.env*"))
+                self.assertTrue(config.deny_matches(".tokens", tool="Read"))
+
+    def test_other_rules_do_not_deny_the_tool(self):
+        for rule in (
+            "",
+            "read",
+            "Reed",
+            "ReadX",
+            "XRead",
+            "Rea",
+            "Read()",
+            "Read(",
+            "Read(*",
+            "Read *",
+            "R*(*)",  # no documented meaning
+            "Rea?",  # only * is a wildcard
+            "Rea[d]",
+            "Re*ead",  # the parts may not overlap
+            "Write",
+            "Write(*)",
+            "mcp__*",
+            "Read(./docs/**)",
+            "!Read",
+        ):
+            with self.subTest(rule=rule):
+                config = make_config(deny=[rule])
+                self.assertFalse(config.denies_tool("Read"))
+                self.assertFalse(config.deny_covers_path("Read", "~/.ssh"))
+                self.assertFalse(config.deny_matches(".tokens", tool="Read"))
+
+    def test_checks_credit_a_denied_tool(self):
+        for check, deny, status in (
+            ("HS-D1-01", "Read", Status.PASS),
+            ("HS-D1-04", "Read", Status.PASS),
+            ("HS-D1-06", "Read(*)", Status.PASS),
+            ("HS-D2-01", "Bash", Status.PARTIAL),
+            ("HS-D4-01", "Bash", Status.PASS),
+            ("HS-D4-02", "Bash(*)", Status.PASS),
+            ("HS-D1-01", "Reed", Status.FAIL),
+            ("HS-D4-01", "Bsh", Status.FAIL),
+        ):
+            with self.subTest(check=check, deny=deny):
+                self.assertEqual(get_check(check).run(make_config(deny=[deny])).status, status)
+
+    def test_a_long_glob_is_matched_quickly(self):
+        self.assertFalse(make_config(deny=["*a" * 50_000]).denies_tool("Read"))
+        self.assertTrue(make_config(deny=["*" * 50_000]).denies_tool("Read"))
+
+
 class TestPathRuleAnchors(unittest.TestCase):
     """permissions.md, "How path patterns match": what a Read or Edit path is relative to."""
 
