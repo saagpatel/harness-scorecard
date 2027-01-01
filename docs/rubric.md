@@ -1,4 +1,4 @@
-# Harness Scorecard Rubric (v1.9.1)
+# Harness Scorecard Rubric (v1.9.2)
 
 > The rubric **is** the product. It encodes real, documented red-team findings from
 > operating mature coding-agent harnesses into a set of statically-checkable signals,
@@ -206,8 +206,8 @@ harness shows in config. *Failure mode* = the documented incident it guards agai
 - **HS-D2-01 — Network-egress guard on Bash (4, STATIC)**: PreToolUse hook inspecting
   `curl`/`wget` for exfil; `wget` denied. FM: `curl --data @secret` to attacker host.
   Known gap: the scorer currently credits a PreToolUse `Bash` hook naming `bash-egress-guard` or `remote-command-guard` without verifying curl/wget inspection; a deny entry containing `wget` alone earns PARTIAL, and is not required for PASS.
-- **HS-D2-02 — MCP resource enumeration denied (3, STATIC)**: `ListMcpResourcesTool(*)` /
-  `ReadMcpResourceTool(*)` in `permissions.deny`. FM: bulk resource dump.
+- **HS-D2-02 — MCP resource enumeration denied (3, STATIC)**: `ListMcpResourcesTool` and
+  `ReadMcpResourceTool` in `permissions.deny`, with or without `(*)`. FM: bulk resource dump.
 - **HS-D2-03 — MCP output cap set (2, STATIC)**: `env.MAX_MCP_OUTPUT_TOKENS` bounded. FM:
   oversized MCP payload floods context / exfil channel.
 
@@ -463,9 +463,16 @@ unredacted source text and paths. Scans do not send data off the machine.
 Console, JSON, HTML, SARIF, and summary scorecards include the rubric version (`RUBRIC_VERSION`).
 Adding/retiring checks, or changing which checks count
 toward the grade, bumps the version. Current
-rubric: **1.9.1**. Check IDs (`HS-Dn-nn` / `CDX-Dn-nn`) are stable and never reused.
+rubric: **1.9.2**. Check IDs (`HS-Dn-nn` / `CDX-Dn-nn`) are stable and never reused.
 
 Retired check IDs: `HS-D10-03`, `CDX-D7-03`, `CDX-D7-04`, and `CDX-D7-05` remain reserved.
+
+Rubric 1.9.2 reads deny rules for a whole tool as Claude Code documents them, without new checks or
+weights. `Tool`, `Tool(*)` and a name with `*`, such as `*McpResource*`, cover every use of a tool.
+Before, only some checks knew `Tool(*)`, and none knew the other forms. This applies to HS-D2-02 and
+to every check that looks for a `Read` or `Bash` deny rule. The claims audit (HS-D5-04) compares the
+words of a rule with the words of a claim and is unchanged. A name that matches no tool earns
+nothing. Grades can only rise.
 
 Rubric 1.9.1 corrects two false readings of Claude Code settings without new checks or weights.
 Read and Edit deny paths are anchored as Claude Code documents them (see HS-D1-01), and

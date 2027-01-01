@@ -38,7 +38,13 @@ All notable changes to Harness Scorecard are documented here. The format follows
 - Reports shorten the home folder to `~` also when `HOME` is a symbolic link and the path is
   given or resolved under its real location, and when a full stop follows the path.
 
-Rubric version: **1.9.1**. No checks or weights were added or changed.
+- **A deny rule for a whole tool counts in every form Claude Code documents. Your grade may rise.**
+  `ListMcpResourcesTool` and `ReadMcpResourceTool` now pass HS-D2-02 without `(*)` too. In the same
+  way `Read` and `Bash`, `Read(*)` and `Bash(*)`, and names with `*` such as `*McpResource*` count in
+  every check that looks for a `Read` or `Bash` deny rule. A name that matches no tool, such as
+  `Reed`, earns nothing.
+
+Rubric version: **1.9.2**. No checks or weights were added or changed.
 
 ## [1.14.0] - 2026-12-24
 
