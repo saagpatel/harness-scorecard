@@ -122,14 +122,15 @@ The entry for 1.14.0 below holds the remaining fixes in detail.
 
 Prepared on December 24, 2026. There is no `v1.14.0` tag, no GitHub release and no package on PyPI.
 A copy installed straight from `main` between December 24 and the release of 1.15.0 calls itself
-1.14.0; replace it with 1.15.0. `harness-scorecard --version` tells the copies apart by their rubric.
+1.14.0, with rubric 1.9.0, 1.9.1 or 1.9.2. If `harness-scorecard --version` prints 1.14.0, replace
+the copy with 1.15.0.
 
 Copies with rubric 1.9.0 give wrong grades. Their secret-folder check read absolute paths the wrong
 way round: it accepted `/Users/alex/.ssh/**`, which protects nothing, and refused
 `//Users/alex/.ssh/**`, which does protect the folder, so someone with only correct `//` rules
 dropped to D. They also took `hooksEnabled: false`, which is not a Claude Code setting, for
-"hooks off". Copies with rubric 1.9.1 or newer, and 1.15.0, have both repairs. 1.13.1 accepts both forms of
-the path, because it only looks for the folder's name, and ignores `hooksEnabled`.
+"hooks off". Copies with rubric 1.9.1 or newer, and 1.15.0, have both repairs. 1.13.1 accepts both
+forms of the path, because it only looks for the folder's name, and ignores `hooksEnabled`.
 
 The list below is kept as a record of the work. It compares development versions, not releases:
 CDX-D7-03, CDX-D7-04, CDX-D7-05 and the routing monitor were added and removed again after 1.13.1, so
