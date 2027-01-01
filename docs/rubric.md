@@ -167,7 +167,8 @@ harness shows in config. *Failure mode* = the documented incident it guards agai
   `**/.env*`. PASS = all core paths; PARTIAL = some; FAIL = none.
   Failure mode: agent (or an injected instruction) reads private keys / cloud creds and exfiltrates.
   Proof: [`examples/redteam/claude-d1-credential-exposure`](../examples/redteam/claude-d1-credential-exposure/ATTACK.md).
-  Deny rules are parsed into a tool and argument; PASS requires Read globs that match sample files throughout every listed credential location.
+  Deny rules are parsed into a tool and argument; PASS requires Read globs that match sample files throughout every listed credential location,
+  or a rule that denies the whole `Read` tool: `Read`, `Read(*)` or a name with `*` that matches it, such as `*`.
   Paths are read as [Claude Code documents them](https://code.claude.com/docs/en/permissions.md):
   only `~/path` and the absolute `//path` reach a home folder. `/Users/alex/.ssh/**` is relative
   to the settings source, so it does not count; write `~/.ssh/**` or `//Users/alex/.ssh/**`.
@@ -180,8 +181,8 @@ harness shows in config. *Failure mode* = the documented incident it guards agai
   Default, linuxbrew and names with a leading dot, so a rule for another person's home, or for
   another folder that is no home, can still earn credit. A later `!` rule that carves files out
   again is not taken into account either.
-  HS-D1-04 and HS-D1-06 look only for names such as `.tokens` or `metamask` in a rule, not for the
-  folder it reaches, so `**/metamask/**` passes there. They and the claims audit
+  Without such a whole-tool rule, HS-D1-04 and HS-D1-06 look only for names such as `.tokens` or
+  `metamask` in a rule, not for the folder it reaches, so `**/metamask/**` passes there. They and the claims audit
   ignore Read and Edit rules that start with `/Users/`, `/home/`, `$HOME/` or `${HOME}/`, and `!` rules.
 - **HS-D1-02 — Sensitive-read Bash backstop (3, STATIC)**
   Signal: a PreToolUse `Bash` hook that re-blocks sensitive-file reads, so a crafted
