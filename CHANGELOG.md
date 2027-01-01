@@ -18,7 +18,7 @@ with `--min-grade`, scan with 1.15.0 before you move to it. `diff` warns when tw
 with different rubrics.
 
 **Secret folders (HS-D1-01).** 1.13.1 accepted any deny rule that contained the folder's name.
-1.15.0 reads the rule as Claude Code does:
+1.15.0 looks at where the path starts, as Claude Code's documentation describes it:
 
 | Rule in `permissions.deny` | What Claude Code does with it | 1.13.1 | 1.15.0 |
 |---|---|---|---|
@@ -32,6 +32,10 @@ If none of the six places the check asks for (`.ssh`, `.aws`, `.gnupg`, 1Passwor
 files) is covered, the check fails and **caps the grade at D**; with some of them covered it is
 PARTIAL. To fix it, write `~/.ssh/**` or `//Users/alex/.ssh/**`, with two slashes. For `.env` files
 use `Read(**/.env*)`; a rule for one folder only, such as `Read(~/**/.env*)`, no longer counts.
+
+The check still has limits. It can't tell whose home folder is meant when you scan a copy of a setup
+outside that home, and it ignores `Read(!...)` rules that take a path out again. The
+[rubric](https://github.com/saagpatel/harness-scorecard/blob/main/docs/rubric.md) lists them under HS-D1-01.
 
 **Your grade can go down** because these no longer earn full credit:
 
@@ -65,8 +69,9 @@ UNKNOWN results are shown and left out of the score.
 
 ### Scans that now stop instead of printing a grade
 
-- A settings file that is broken, unreadable or not an object always ends the scan with exit 2.
-  1.13.1 graded most such files as if they were empty, and crashed on a few.
+- A settings file that can't be read, is not valid JSON or is not a JSON object ends the scan with
+  exit 2. 1.13.1 graded most such files as if they were empty. A wrong type under a single key is
+  refused only with `--effective`.
 - So does a settings file or `hooks.json` that contains `NaN` or `Infinity`. A Codex `hooks.json` is
   not read, and so not checked, while Codex hooks are switched off in `config.toml`.
 - `fleet` exits 2 when one of the folders could not be graded. It still prints the others.
