@@ -411,7 +411,7 @@ with `approval_policy = "never"`. Console, JSON, HTML, SARIF, and summary scorec
 
 ## Status
 
-Version 1.14.0 uses rubric 1.9.0. This checkout uses rubric 1.9.1.
+Version 1.15.0 uses rubric 1.9.1.
 `harness-scorecard --version` shows both the installed package version and its rubric.
 CI tests Python 3.12 through 3.15.
 

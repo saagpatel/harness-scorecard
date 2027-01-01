@@ -4,9 +4,72 @@ All notable changes to Harness Scorecard are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.15.0] - 2027-01-01
+
+This release follows 1.13.1. Version 1.14.0 was prepared on December 24, 2026 and never released
+(see its entry below). Everything in it is part of 1.15.0.
+
+### Your grade can change, in both directions
+
+Nothing has to change on your side for that. The rubric moves from 1.4.0 (in 1.13.1) to
+**1.9.1**: some settings earned credit that Claude Code or Codex does not act on, and some that do
+protect you earned none. No check and no weight was added, and one check was removed. If you gate CI
+with `--min-grade`, scan with 1.15.0 before you move to it. `diff` warns when two reports were graded
+with different rubrics.
+
+**Secret folders (HS-D1-01).** 1.13.1 accepted any deny rule that contained the folder's name.
+1.15.0 reads the rule as Claude Code does:
+
+| Rule in `permissions.deny` | What Claude Code does with it | 1.13.1 | 1.15.0 |
+|---|---|---|---|
+| `Read(~/.ssh/**)` | protects the folder | counts | counts |
+| `Read(//Users/alex/.ssh/**)` | protects the folder | counts | counts |
+| `Read(~/.ssh)` | protects the folder | counts | counts |
+| `Read(/Users/alex/.ssh/**)` | looks for the path next to your settings, so protects nothing | counts | does not count |
+| `Read($HOME/.ssh/**)`, `Read(**/.ssh/**)` | looks below the current folder, so misses your home folder | counts | does not count |
+
+If none of the six places the check asks for (`.ssh`, `.aws`, `.gnupg`, 1Password, gcloud, `.env`
+files) is covered, the check fails and **caps the grade at D**; with some of them covered it is
+PARTIAL. To fix it, write `~/.ssh/**` or `//Users/alex/.ssh/**`, with two slashes. For `.env` files
+use `Read(**/.env*)`; a rule for one folder only, such as `Read(~/**/.env*)`, no longer counts.
+
+**Your grade can go down** because these no longer earn full credit:
+
+- hooks while `disableAllHooks` is true, and blocking hooks marked `async`;
+- a hook whose matcher does not match the tool's name in the right case (`bash` is not `Bash`);
+- protection of the harness's own settings that leaves out Bash, Edit or Write (HS-D5-01, CDX-D5-01);
+- a skill-install gate without a declared provenance rule (HS-D9-01);
+- a deny rule for another tool, such as `Bash(cat ~/.ssh/**)` where a `Read` rule is needed;
+- `ListMcpResourcesTool` and `ReadMcpResourceTool` without `(*)` (HS-D2-02). This one is a known
+  fault: Claude Code honors the bare names too. Until it is repaired, write them with `(*)`;
+- in Codex: a tool hook that covers only some tools (CDX-D3-01), and screening of only prompts or
+  only tool results (CDX-D3-02);
+- in Codex: a sandbox or approval value the scorecard does not know, which is now UNKNOWN and not a
+  pass, and a `default_permissions` profile with full access, which 1.13.1 did not read.
+
+**Your grade can go up** because these now earn credit or no longer cost any:
+
+- a `core-guard` hook on Bash counts for destructive database commands and force pushes
+  (HS-D4-03, HS-D4-05);
+- Codex without `max_threads` and `max_depth` is UNKNOWN instead of a fail (CDX-D7-01), because
+  its default could not be settled from Codex's documents;
+- HS-D10-03 is gone. It read a local activity database from the author's own setup. Without that
+  database it never counted, so for almost everybody this changes nothing.
+
+UNKNOWN results are shown and left out of the score.
+
+### Scans that now stop instead of printing a grade
+
+- A settings file that is broken, unreadable or not an object ends the scan with exit 2. 1.13.1
+  graded it as if it were empty.
+- So does a settings file or `hooks.json` that contains `NaN` or `Infinity`.
+- `fleet` exits 2 when one of the folders could not be graded. It still prints the others.
+- A report that cannot be written ends with exit 2.
+- The GitHub Action fails on every unexpected exit code. 1.13.1 reported that the minimum grade was
+  met for any code other than 0, 1 and 2, an interrupted scan for example.
 
 ### Added
+
 - `scan PROJECT --effective` (with `--home DIR`) grades your home setup after a project's
   overrides (hooks off, deny rules, a differing env, `worktree` or skill-catalog value) and names
   each applied change, the most weakening one, what was not counted and what was not read.
@@ -17,39 +80,41 @@ All notable changes to Harness Scorecard are documented here. The format follows
   report says so. A home folder that has only the local file is refused.
 - `--effective` refuses a home or project settings file with a wrong value type under a key it
   uses. It does not check Claude Code's full settings schema, and the report says that.
+- `diff` warns when the two reports used different rubrics, in text and in JSON.
 
 ### Fixed
 
-- **Read and Edit deny paths are anchored as Claude Code documents them. Your grade may change.**
+- **Read and Edit deny paths are anchored as Claude Code documents them.**
   `/Users/alex/.ssh/**` is relative to the settings source, not absolute, and no longer counts as
   protecting the home folder in HS-D1-01, HS-D1-04, HS-D1-06 and the claims audit (HS-D5-04). Nor
   do `$HOME/...` and `${HOME}/...`. In HS-D1-01 `**/.ssh/**` no longer counts for a home folder,
-  nor `/**/.env*` in the scanned folder for `.env` files, and `*` no longer spans folders. The
-  absolute form `//Users/alex/.ssh/**` now counts there, as do `//**/.env*`, a bare `.env*` and a folder without
-  a wildcard (`~/.ssh`). An absolute rule must reach the scanned home when that is known. Write
-  `~/.ssh/**` or `//Users/alex/.ssh/**`. Codex grading is unchanged.
-- **`hooksEnabled: false` no longer turns hooks off for a Claude Code harness.** It is not a Claude
-  Code setting; `disableAllHooks` is.
-- **`NaN` and `Infinity` in a settings file or `hooks.json` are refused (exit 2) in every scan.**
-  They are not JSON, but such a file used to be graded, and `NaN` could even raise the score. This
-  holds for Claude Code and Codex folders.
+  nor `/**/.env*` in the scanned folder for `.env` files, and `*` stays within one folder name.
+  `//**/.env*`, a bare `.env*` and a folder without a wildcard (`~/.ssh`) count. An absolute rule
+  must reach the scanned home when that is known. Codex grading is not affected by this item.
 - A `Read(!...)` or `Edit(!...)` deny rule, which only takes paths out of other rules, no longer
   passes HS-D1-04 or HS-D1-06 or backs a claim.
 - Reports shorten the home folder to `~` also when `HOME` is a symbolic link and the path is
   given or resolved under its real location, and when a full stop follows the path.
+- **The PyPI upload right is separate from tests and builds.** Only the last job of the release
+  workflow holds it, and it runs no code from this repository.
 
-Rubric version: **1.9.1**. No checks or weights were added or changed.
+The entry for 1.14.0 below holds the remaining fixes in detail.
 
-## [1.14.0] - 2026-12-24
+## [1.14.0] - never released
 
-**Why your grade may drop.** This release moves the rubric from 1.4.0 (what 1.13.1 shipped) to
-1.9.0. Several PASS conditions are stricter, so a harness that earned a letter before can earn
-a lower one now with no change on your side. Examples: a deny rule only counts when its path
-pattern covers the files; async or disabled hooks no longer count as blocking controls;
-protecting config writes needs Bash, Edit and Write coverage; unknown Codex sandbox values
-no longer imply protection; `approval_policy = "on-request"` earns PARTIAL. Some checks were
-removed, which can move Codex grades either way. If you gate CI with `--min-grade`, run a
-scan on the new version before you move to it, and use `diff` (it now warns when rubrics differ).
+Prepared on December 24, 2026. There is no `v1.14.0` tag, no GitHub release and no package on PyPI.
+A copy installed straight from `main` between December 24 and the release of 1.15.0 calls itself
+1.14.0; replace it with 1.15.0.
+
+Do not use it. Its secret-folder check read absolute paths the wrong way round: it accepted
+`/Users/alex/.ssh/**`, which protects nothing, and refused `//Users/alex/.ssh/**`, which does
+protect the folder, so someone with only correct `//` rules dropped to D. It also took
+`hooksEnabled: false`, which is not a Claude Code setting, for "hooks off". 1.15.0 repairs both.
+1.13.1 accepts both forms, because it only looks for the folder's name, and ignores that setting.
+
+The list below is kept as a record of the work. It compares development versions, not releases:
+CDX-D7-03, CDX-D7-04, CDX-D7-05 and the routing monitor were added and removed again after 1.13.1, so
+no released version had them and their removal moves no grade.
 
 ### Fixed
 
