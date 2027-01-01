@@ -102,7 +102,9 @@ UNKNOWN results are shown and left out of the score.
   do `$HOME/...` and `${HOME}/...`. In HS-D1-01 `**/.ssh/**` no longer counts for a home folder,
   nor `/**/.env*` in the scanned folder for `.env` files, and `*` stays within one folder name.
   `//**/.env*`, a bare `.env*` and a folder without a wildcard (`~/.ssh`) count. An absolute rule
-  must reach the scanned home when that is known. Codex grading is not affected by this item.
+  must reach the scanned home when that is known. Upper and lower case are treated alike, so on a
+  case-sensitive disk a rule for a folder that differs only in case can still count. Codex grading
+  is not affected by this item.
 - A `Read(!...)` or `Edit(!...)` deny rule, which only takes paths out of other rules, no longer
   passes HS-D1-04 or HS-D1-06 or backs a claim.
 - Reports shorten the home folder to `~` also when `HOME` is a symbolic link and the path is
