@@ -42,7 +42,8 @@ use `Read(**/.env*)`; a rule for one folder only, such as `Read(~/**/.env*)`, no
 - a deny rule for another tool, such as `Bash(cat ~/.ssh/**)` where a `Read` rule is needed;
 - `ListMcpResourcesTool` and `ReadMcpResourceTool` without `(*)` (HS-D2-02). This one is a known
   fault: Claude Code honors the bare names too. Until it is repaired, write them with `(*)`;
-- in Codex: a tool hook that covers only some tools (CDX-D3-01);
+- in Codex: a tool hook that covers only some tools (CDX-D3-01). Only an empty matcher, a missing one
+  or `*` counts as "all tools"; `.*` does not, here and in CDX-D3-02;
 - in Codex: injection screening on prompts only, now PARTIAL, or on `PreToolUse` only, now a fail,
   because tool results arrive later, at `PostToolUse` (CDX-D3-02);
 - in Codex: a sandbox or approval value the scorecard does not know. It no longer counts as
@@ -55,8 +56,8 @@ use `Read(**/.env*)`; a rule for one folder only, such as `Read(~/**/.env*)`, no
   (HS-D4-03, HS-D4-05);
 - Codex without `max_threads` and `max_depth` is UNKNOWN instead of a fail (CDX-D7-01), because
   its default could not be settled from Codex's documents;
-- in Codex: injection screening on `PostToolUse` for all tools, a fail before, is PARTIAL on its own
-  and a pass together with prompt screening (CDX-D3-02);
+- in Codex: injection screening on `PostToolUse` for all tools by a hook that is not `async`, a fail
+  before, is PARTIAL on its own and a pass together with prompt screening (CDX-D3-02);
 - HS-D10-03 is gone. It read a local activity database from the author's own setup. Without that
   database it never counted, so for almost everybody this changes nothing.
 
@@ -64,8 +65,8 @@ UNKNOWN results are shown and left out of the score.
 
 ### Scans that now stop instead of printing a grade
 
-- A settings file that is broken, unreadable or not an object ends the scan with exit 2. 1.13.1
-  graded it as if it were empty.
+- A settings file that is broken, unreadable or not an object always ends the scan with exit 2.
+  1.13.1 graded most such files as if they were empty, and crashed on a few.
 - So does a settings file or `hooks.json` that contains `NaN` or `Infinity`. A Codex `hooks.json` is
   not read, and so not checked, while Codex hooks are switched off in `config.toml`.
 - `fleet` exits 2 when one of the folders could not be graded. It still prints the others.
