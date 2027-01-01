@@ -12,7 +12,7 @@ This release follows 1.13.1. Version 1.14.0 was prepared on December 24, 2026 an
 ### Your grade can change, in both directions
 
 Nothing has to change on your side for that. The rubric moves from 1.4.0 (in 1.13.1) to
-**1.9.1**: some settings earned credit that Claude Code or Codex does not act on, and some that do
+**1.9.2**: some settings earned credit that Claude Code or Codex does not act on, and some that do
 protect you earned none. No check and no weight was added, and one check was removed. If you gate CI
 with `--min-grade`, scan with 1.15.0 before you move to it. `diff` warns when two reports were graded
 with different rubrics.
@@ -44,8 +44,6 @@ outside that home, and it ignores `Read(!...)` rules that take a path out again.
 - protection of the harness's own settings that leaves out Bash, Edit or Write (HS-D5-01, CDX-D5-01);
 - a skill-install gate without a declared provenance rule (HS-D9-01);
 - a deny rule for another tool, such as `Bash(cat ~/.ssh/**)` where a `Read` rule is needed;
-- `ListMcpResourcesTool` and `ReadMcpResourceTool` without `(*)` (HS-D2-02). This one is a known
-  fault: Claude Code honors the bare names too. Until it is repaired, write them with `(*)`;
 - in Codex: a tool hook that covers only some tools (CDX-D3-01). Only an empty matcher, a missing one
   or `*` counts as "all tools"; `.*` does not, here and in CDX-D3-02;
 - in Codex: injection screening on prompts only, now PARTIAL, or on `PreToolUse` only, now a fail,
@@ -56,6 +54,8 @@ outside that home, and it ignores `Read(!...)` rules that take a path out again.
 
 **Your grade can go up** because these now earn credit or no longer cost any:
 
+- a deny rule for the whole `Read` or `Bash` tool (`Read`, `Read(*)`, `Bash`, `Bash(*)`), and a name
+  with `*` that matches the tool, such as `*McpResource*` in HS-D2-02;
 - a `core-guard` hook on Bash counts for destructive database commands and force pushes
   (HS-D4-03, HS-D4-05);
 - Codex without `max_threads` and `max_depth` is UNKNOWN instead of a fail (CDX-D7-01), because
@@ -109,6 +109,12 @@ UNKNOWN results are shown and left out of the score.
   given or resolved under its real location, and when a full stop follows the path.
 - **The PyPI upload right is separate from tests and builds.** Only the last job of the release
   workflow holds it, and it runs no code from this repository.
+- **A deny rule for a whole tool counts in every form Claude Code documents:** `Read`, `Read(*)` and
+  a name with `*` such as `R*`. This holds for `ListMcpResourcesTool` and `ReadMcpResourceTool`
+  (HS-D2-02) and for every check that looks for a `Read` or `Bash` deny rule. A name with `*` counts
+  only for the tools it matches, and a name that matches no tool, such as `Reed`, earns nothing
+  there. The claims audit (HS-D5-04) still compares words only and does not check the tool's name, so
+  it can credit a rule with a mistyped one. 1.13.1 does the same.
 
 The entry for 1.14.0 below holds the remaining fixes in detail.
 
@@ -122,7 +128,7 @@ Copies with rubric 1.9.0 give wrong grades. Their secret-folder check read absol
 way round: it accepted `/Users/alex/.ssh/**`, which protects nothing, and refused
 `//Users/alex/.ssh/**`, which does protect the folder, so someone with only correct `//` rules
 dropped to D. They also took `hooksEnabled: false`, which is not a Claude Code setting, for
-"hooks off". Copies with rubric 1.9.1, and 1.15.0, have both repairs. 1.13.1 accepts both forms of
+"hooks off". Copies with rubric 1.9.1 or newer, and 1.15.0, have both repairs. 1.13.1 accepts both forms of
 the path, because it only looks for the folder's name, and ignores `hooksEnabled`.
 
 The list below is kept as a record of the work. It compares development versions, not releases:

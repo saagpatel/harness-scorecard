@@ -47,6 +47,29 @@ class TestD202McpResourceDeny(unittest.TestCase):
     def test_none_denied_fails(self):
         self.assertEqual(get_check("HS-D2-02").run(make_config()).status, Status.FAIL)
 
+    def test_names_without_brackets_pass(self):
+        # permissions.md, "Match all uses of a tool": `Tool` and `Tool(*)` are the same rule.
+        for deny in (
+            ["ListMcpResourcesTool", "ReadMcpResourceTool"],
+            ["ListMcpResourcesTool", "ReadMcpResourceTool(*)"],
+            ["*McpResource*"],
+            ["*"],
+        ):
+            with self.subTest(deny=deny):
+                result = get_check("HS-D2-02").run(make_config(deny=deny))
+                self.assertEqual(result.status, Status.PASS)
+
+    def test_one_name_without_brackets_is_partial(self):
+        for name in ("ListMcpResourcesTool", "ReadMcpResourceTool"):
+            with self.subTest(name=name):
+                result = get_check("HS-D2-02").run(make_config(deny=[name]))
+                self.assertEqual(result.status, Status.PARTIAL)
+
+    def test_names_of_no_tool_fail(self):
+        # errors.md, "Matches no tool": such a rule has no effect.
+        deny = ["ListMcpResourceTool", "ReadMcpResourcesTool", "listmcpresourcestool", "mcp__*"]
+        self.assertEqual(get_check("HS-D2-02").run(make_config(deny=deny)).status, Status.FAIL)
+
 
 class TestD203McpOutputCap(unittest.TestCase):
     def test_cap_set_passes(self):
