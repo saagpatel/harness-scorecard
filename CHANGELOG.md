@@ -61,7 +61,8 @@ All notable changes to Harness Scorecard are documented here. The format follows
     counts as a sandbox, whatever profile stands beside it.
   - Codex filters secret-looking environment variables only with `ignore_default_excludes = false`.
     Without that line CDX-D1-01 is now PARTIAL instead of PASS, unless `inherit` is `"none"` or
-    `"core"` or you list the names to keep. The D cap still needs `true` or a secret in `set`.
+    `"core"` or you list the names to keep. Such a list counts only if none of its patterns can keep
+    a name such as `GITHUB_TOKEN`; `*_*` and `AWS_*` do not count. The D cap still needs `true` or a secret in `set`.
   - With full access and no `web_search` line, web search is live, and CDX-D2-02 fails.
   - `.*` and `^.*$` count as matchers for every tool in CDX-D3-01 and CDX-D3-02.
   - The home folder as a writable root no longer fails CDX-D5-01: `~/.codex` stays read-only there.
@@ -83,6 +84,15 @@ All notable changes to Harness Scorecard are documented here. The format follows
   passes. `Read(./**/.env*)` counts like `Read(**/.env*)`.
 - HS-D5-01 names the guards that are missing and no longer mentions a read guard that is not there.
 - The GitHub Action's message for exit 2 also names a broken config file and an unwritable report.
+
+### Known limits
+
+- Codex with full access and `approval_policy = "never"` can still reach a B when enough hooks are
+  there. 1.13.1 does the same.
+- A granular approval policy with everything switched off still counts as a brake in CDX-D4-01,
+  although it never asks anyone. 1.13.1 does the same.
+- `[features] web_search_request`, Codex's old switch for live web search, is not read. 1.13.1 does
+  not read it either.
 
 Rubric version: **1.9.4**. No checks or weights were added or changed.
 

@@ -28,15 +28,22 @@ def _env_secret_exposure(config: CodexConfig) -> CheckOutcome:
             "Secret-looking env vars are kept out of the spawned subprocess environment.",
             evidence=[f"shell_environment_policy.inherit = {config.env_inherit or 'default'}"],
         )
-    if not config.env_sets_secret and config.env_ignore_default_excludes is None:
-        return partial(
-            "Codex does not filter secret-looking env vars by default, so every command the agent "
-            "runs can see them. Set ignore_default_excludes = false.",
-            evidence=["ignore_default_excludes is not set (Codex default: true)"],
+    if config.env_sets_secret:
+        message = (
+            "[shell_environment_policy.set] gives the agent's commands a secret-named variable."
         )
+    else:
+        message = (
+            "Codex's automatic filter for secret-looking env vars is off. "
+            "Hand-written excludes are not evaluated."
+        )
+        if config.env_ignore_default_excludes is None:
+            return partial(
+                message + " Set ignore_default_excludes = false.",
+                evidence=["ignore_default_excludes is not set (Codex default: true)"],
+            )
     return failed(
-        "Secrets leak into every command the agent runs: the automatic secret filter is "
-        "switched off or a secret-named var is set explicitly.",
+        message,
         evidence=[
             f"ignore_default_excludes = {config.env_ignore_default_excludes}",
             f"inherit = {config.env_inherit or 'default'}",

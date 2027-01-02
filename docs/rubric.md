@@ -365,7 +365,8 @@ when `sandbox_mode` is set as well, it decides and the profile is not used.
 *reads*, so credential protection rests on env hygiene first.
 - **CDX-D1-01 — Secrets kept out of the subprocess env (3, STATIC) [GATE→D]**: PASS with
   `ignore_default_excludes = false`, `inherit = "none"` or `"core"`, or a list of names to keep, and
-  no secret-named var is `set`. Left out, the filter is off (Codex's default): PARTIAL, without the
+  no secret-named var is `set`. A list counts only if none of its patterns matches one of a fixed set
+  of secret names such as `AWS_SECRET_ACCESS_KEY`. Left out, the filter is off (Codex's default): PARTIAL, without the
   cap. `ignore_default_excludes = true` or a secret-named var in `set`: FAIL.
   FM: every shell command the agent runs inherits your API keys/tokens.
   Proof: [`examples/redteam/codex-d1-env-secret-leak`](../examples/redteam/codex-d1-env-secret-leak/ATTACK.md).

@@ -13,6 +13,7 @@ failures degrade to an empty surface rather than crashing the grade.
 
 from __future__ import annotations
 
+import fnmatch
 import re
 import tomllib
 from dataclasses import dataclass, field
@@ -66,6 +67,51 @@ _SECRET_ENV_HINT = re.compile(
 _UNREAD_HOOKS_CAVEAT = (
     "config.toml holds hooks of its own ([hooks]). This scorecard reads only hooks.json, so "
     "checks that look for a hook can miss a guard that is there."
+)
+
+
+# Names a keep-list must not let through (see _keeps_a_secret), in upper case.
+_SECRET_ENV_SAMPLES = (
+    "AWS_SECRET_ACCESS_KEY",
+    "AWS_SESSION_TOKEN",
+    "AZURE_CLIENT_SECRET",
+    "GOOGLE_API_KEY",
+    "GCP_SERVICE_ACCOUNT_KEY",
+    "CLOUDFLARE_API_TOKEN",
+    "VERCEL_TOKEN",
+    "GITHUB_TOKEN",
+    "GH_TOKEN",
+    "GITLAB_TOKEN",
+    "CI_JOB_TOKEN",
+    "OPENAI_API_KEY",
+    "ANTHROPIC_API_KEY",
+    "GEMINI_API_KEY",
+    "HF_TOKEN",
+    "CODEX_API_KEY",
+    "NPM_TOKEN",
+    "NODE_AUTH_TOKEN",
+    "PYPI_TOKEN",
+    "UV_PUBLISH_TOKEN",
+    "TWINE_PASSWORD",
+    "DOCKER_PASSWORD",
+    "DATABASE_PASSWORD",
+    "DB_PASSWORD",
+    "POSTGRES_PASSWORD",
+    "PGPASSWORD",
+    "MYSQL_ROOT_PASSWORD",
+    "REDIS_PASSWORD",
+    "STRIPE_SECRET_KEY",
+    "SLACK_BOT_TOKEN",
+    "SENTRY_AUTH_TOKEN",
+    "SENDGRID_API_KEY",
+    "TWILIO_AUTH_TOKEN",
+    "APP_SECRET",
+    "JWT_SECRET",
+    "SECRET_KEY",
+    "API_KEY",
+    "APIKEY",
+    "ACCESS_TOKEN",
+    "SSH_PRIVATE_KEY",
 )
 
 
@@ -173,16 +219,15 @@ class CodexConfig:
         Codex filters names with KEY, SECRET or TOKEN only with ``ignore_default_excludes = false``;
         the default is ``true`` (https://developers.openai.com/codex/config-advanced.md, "Shell
         environment policy"). ``inherit = "none"`` passes nothing on, and a list of names to keep
-        leaves the rest out. ``inherit = "core"`` is documented only as "a trimmed set"; it counts
-        unless the filter is switched off in so many words.
+        leaves the rest out, if none of its patterns can keep a secret (``_keeps_a_secret``).
+        ``inherit = "core"`` is documented only as "a trimmed set"; it counts unless the filter is
+        switched off in so many words.
         """
         if self.env_sets_secret:
             return False
         if self.env_inherit == "none" or self.env_ignore_default_excludes is False:
             return True
-        if self.env_keep_only and not any(
-            not name.strip("*") or _SECRET_ENV_HINT.search(name) for name in self.env_keep_only
-        ):
+        if self.env_keep_only and not any(map(_keeps_a_secret, self.env_keep_only)):
             return True
         return self.env_inherit == "core" and self.env_ignore_default_excludes is None
 
@@ -240,6 +285,33 @@ def _read_toml_config(path: Path) -> tuple[dict[str, Any], str | None]:
         return {}, f"Cannot read Codex config at {path}: invalid TOML."
     except OSError:
         return {}, f"Cannot read Codex config at {path}: unreadable."
+
+
+def _keeps_a_secret(pattern: str) -> bool:
+    """Whether a keep-list pattern lets a secret through, or cannot be read.
+
+    Codex documents ``*`` and ``?`` and ignores case (config-advanced.md, "Shell environment
+    policy"). Any other special character counts as unreadable.
+    """
+    if not re.fullmatch(r"[\w*?]+", pattern):
+        return True
+    if _SECRET_ENV_HINT.search(pattern):
+        return True
+    return any(fnmatch.fnmatchcase(name, pattern.upper()) for name in _SECRET_ENV_SAMPLES)
+
+
+def _env_keep_only(policy: dict[str, Any]) -> list[str]:
+    """The names a keep-list lets through; empty when there is none or it cannot be read."""
+    listed, filters = policy.get("include_only"), policy.get("filters")
+    if listed is not None and filters is not None:
+        return []  # Codex refuses both forms in one file
+    if isinstance(filters, dict):
+        if not all(value in ("include", "exclude") for value in filters.values()):
+            return []
+        return [name for name, value in filters.items() if value == "include"]
+    if isinstance(listed, list) and all(isinstance(name, str) for name in listed):
+        return listed
+    return []
 
 
 def _as_bool(value: Any) -> bool | None:
@@ -363,10 +435,7 @@ def load_codex_harness(root: Path | str) -> CodexConfig:
         raw_config=raw,
         permissions_profile=profile,
         hooks_disabled=hooks_disabled,
-        env_keep_only=[
-            *_as_str_list(env_policy.get("include_only")),
-            *(k for k, v in _as_dict(env_policy.get("filters")).items() if v == "include"),
-        ],
+        env_keep_only=_env_keep_only(env_policy),
         agent_file_roles=_agent_file_roles(root / "agents", agent_files),
     )
 

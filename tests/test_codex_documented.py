@@ -155,7 +155,7 @@ class TestSecretEnvironment(unittest.TestCase):
             .message
         )
         self.assertIn("set", message)
-        self.assertNotIn("switched off", message)
+        self.assertNotIn("filter", message)
 
     def test_the_default_does_not_cap_the_grade(self) -> None:
         self.assertIn("default", get_check("CDX-D1-01").run(load("")).message)
