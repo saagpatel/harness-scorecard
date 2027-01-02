@@ -332,6 +332,23 @@ class TestCodexClaimsAudit(unittest.TestCase):
         self.assertEqual(len(matches), 1)
         return matches[0]
 
+    def test_codex_edit_claim_is_backed_through_any_name_of_a_file_edit(self):
+        guard = CODEX_PATH_GUARD.replace("cat /Users", "tee /Users")
+        for matcher, expected in (
+            ("Bash|apply_patch", ClaimStatus.ENFORCED_HOOK),
+            ("Bash|Edit|Write", ClaimStatus.ENFORCED_HOOK),
+            ("Bash, apply_patch", ClaimStatus.PROSE_ONLY),  # a regex in Codex, not a list
+        ):
+            with self.subTest(matcher=matcher), tempfile.TemporaryDirectory() as tmp:
+                config = build_codex_harness(
+                    Path(tmp),
+                    agents_md="# AGENTS\n\n## Hard-Deny\n\n- Write `~/vaultbox`\n",
+                    hook_scripts={"path-guard.sh": guard},
+                    hook_matcher=matcher,
+                )
+                finding = self.by_text(audit_claims(config), "~/vaultbox")
+                self.assertIs(finding.status, expected)
+
     def test_codex_reads_agents_md_and_hooks_json_shell_backing(self):
         config = build_codex_harness(
             self.root,
