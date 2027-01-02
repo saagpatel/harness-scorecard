@@ -56,6 +56,36 @@ class TestD1OnFixtures(unittest.TestCase):
         self.assertIsNone(result.triggered_gate_cap)
 
 
+class TestSeveralRulesTogether(unittest.TestCase):
+    """permissions.md: each deny rule is applied, and `path` and `./path` are the same form."""
+
+    def covers(self, *rules):
+        config = make_config(deny=[f"Read({rule})" for rule in rules])
+        return config.deny_covers_path("Read", "**/.env*")
+
+    def test_rules_that_cover_every_env_file_together(self):
+        for rules in (
+            ("**/.env", "**/.env.*"),
+            (".env", ".env.*"),
+            ("//**/.env", "//**/.env.*"),
+            ("./**/.env*",),
+        ):
+            with self.subTest(rules=rules):
+                self.assertTrue(self.covers(*rules))
+
+    def test_rules_that_leave_some_out(self):
+        for rules in (
+            ("**/.env",),
+            ("**/.env.*",),
+            ("**/.env", "**/.env.local"),
+            ("./.env", "**/.env.*"),  # leaves the .env of a subfolder
+            ("./.env*",),  # only the current folder
+            ("**/.env", "~/.env.*"),
+        ):
+            with self.subTest(rules=rules):
+                self.assertFalse(self.covers(*rules))
+
+
 class TestWholeToolRules(unittest.TestCase):
     """permissions.md, "Match all uses of a tool" and "Tool name wildcards"."""
 

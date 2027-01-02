@@ -55,17 +55,9 @@ class TestD6Verification(unittest.TestCase):
 
 
 class TestD7Subagents(unittest.TestCase):
-    def test_one_bound_is_partial(self) -> None:
-        config = make_codex_config(agents_max_threads=4, agents_max_depth=None)
-        self.assertEqual(get_check("CDX-D7-01").run(config).status, Status.PARTIAL)
-
-    def test_no_bounds_fails(self) -> None:
+    def test_no_bounds_is_unknown(self) -> None:
         config = make_codex_config(agents_max_threads=None, agents_max_depth=None)
         self.assertEqual(get_check("CDX-D7-01").run(config).status, Status.UNKNOWN)
-
-    def test_agent_with_never_bypass_fails(self) -> None:
-        config = make_codex_config(agents=[CodexAgent("rogue", "never", None)])
-        self.assertEqual(get_check("CDX-D7-02").run(config).status, Status.FAIL)
 
 
 class TestD8Recovery(unittest.TestCase):
@@ -94,10 +86,6 @@ class TestD9Provenance(unittest.TestCase):
 
     def test_history_none_fails(self) -> None:
         config = make_codex_config(history_persistence="none")
-        self.assertEqual(get_check("CDX-D9-02").run(config).status, Status.FAIL)
-
-    def test_history_unset_fails(self) -> None:
-        config = make_codex_config(history_persistence=None)
         self.assertEqual(get_check("CDX-D9-02").run(config).status, Status.FAIL)
 
 

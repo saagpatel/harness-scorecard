@@ -12,7 +12,7 @@ This release follows 1.13.1. Version 1.14.0 was prepared on December 24, 2026 an
 ### Your grade can change, in both directions
 
 Nothing has to change on your side for that. The rubric moves from 1.4.0 (in 1.13.1) to
-**1.9.3**: some settings earned credit that Claude Code or Codex does not act on, and some that do
+**1.9.4**: some settings earned credit that Claude Code or Codex does not act on, and some that do
 protect you earned none. No check and no weight was added, and one check was removed.
 
 - **If you install the package** and gate with `--min-grade`, scan with 1.15.0 before you move to it.
@@ -34,12 +34,11 @@ place. Rules that do protect something can lose credit too, if they protect only
 | `Read($HOME/.ssh/**)`, `Read(**/.ssh/**)` | looks below the current folder, so misses your home folder | counts | does not count |
 | `Read(~/.ssh/id_*)`, `Read(~/.aws/credentials)` | protects some files in the folder | counts | does not count |
 | `Read(~/.op/**)`, `Read(~/.1password/**)` | protects another 1Password folder | counts | does not count |
-| `Read(**/.env)` with `Read(**/.env.*)` | protects both kinds of file | counts | does not count |
+| `Read(**/.env)` with `Read(**/.env.*)` | protects both kinds of file | counts | counts |
 | `Read(~/**/.env*)` | protects `.env` files in your home folder only | counts | does not count |
 
 The six places are `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/op`, `~/.config/gcloud` and `.env` files.
-Write one rule for each whole folder, such as `Read(~/.config/op/**)`, and the single rule
-`Read(**/.env*)`. With some of the six covered the check is PARTIAL. With none it fails and **caps the
+Write one rule for each whole folder, such as `Read(~/.config/op/**)`, and `Read(**/.env*)`. With some of the six covered the check is PARTIAL. With none it fails and **caps the
 grade at D**, so a setup with six narrow rules can go from A to D.
 
 The check still has limits. It can't tell whose home folder is meant when you scan a copy of a setup
@@ -70,16 +69,22 @@ In Codex:
 
 - hooks that are switched off with `[features] hooks = false` or its old name `codex_hooks`;
 - hooks before a tool call that are marked `async`;
-- a tool hook that covers only some tools (CDX-D3-01). Only an empty matcher, a missing one or `*`
-  counts as "all tools"; `.*` does not, here and in CDX-D3-02;
+- a tool hook that covers only some tools (CDX-D3-01). An empty or missing matcher, `*` and a
+  regex such as `.*` count as "all tools";
 - injection screening on prompts only, now PARTIAL, or on `PreToolUse` only, now a fail, because tool
   results arrive later, at `PostToolUse` (CDX-D3-02);
 - protection of the harness's own settings that leaves out Bash or file edits (CDX-D5-01, CDX-D5-03);
 - a sandbox or approval value the scorecard does not know. It no longer counts as protection
   (CDX-D4-01, CDX-D5-01), and a check that rests on it can become UNKNOWN;
-- `default_permissions`, which 1.13.1 did not read. A profile with full access fails the sandbox checks,
-  and **any profile you defined yourself** makes them UNKNOWN, because the scorecard does not read what
-  it allows. That can cost a grade.
+- `default_permissions` without `sandbox_mode`. 1.13.1 did not read it. A profile with full access fails
+  the sandbox checks, and **any profile you defined yourself** makes them UNKNOWN, because the scorecard
+  does not read what it allows. That can cost a grade. With `sandbox_mode` in the same file Codex does
+  not use the profile, and neither does the scorecard;
+- **no line `ignore_default_excludes = false`** (CDX-D1-01), now PARTIAL. Without it Codex passes variables
+  such as `GITHUB_TOKEN` on to every command, and 1.13.1 said the opposite. `inherit = "none"` or `"core"`
+  or a list of names to keep is enough too. The cap at D still needs `ignore_default_excludes = true` or
+  a secret in `set`;
+- full access without a `web_search` line (CDX-D2-02), because web search is live then.
 
 **Your grade can go up** because these now earn credit or no longer cost any:
 
@@ -92,8 +97,13 @@ In Codex:
   spaces such as `Edit, Write` or `Edit | Write` in every check;
 - a `core-guard` hook on Bash counts for destructive database commands and force pushes
   (HS-D4-03, HS-D4-05);
-- Codex without `max_threads` and `max_depth` is UNKNOWN instead of a fail (CDX-D7-01), because
-  its default could not be settled from Codex's documents;
+- in Codex: a limit for subagents (CDX-D7-01). `max_concurrent_threads_per_session`, its old name
+  `max_threads` or `enabled = false` is enough; `max_depth` is no longer asked for. Without a limit the
+  check is UNKNOWN instead of a fail, because Codex does not say which default it chooses;
+- in Codex: saved session history without a `[history]` line (CDX-D9-02), because Codex saves it by
+  default; a reviewer role in `agents/*.toml` (CDX-D6-02); a role with its own `approval_policy`
+  (CDX-D7-02), which Codex ignores; and the home folder as a writable root (CDX-D5-01), because
+  `~/.codex` stays read-only there;
 - in Codex: injection screening on `PostToolUse` for all tools by a hook that is not `async`, a fail
   before, is PARTIAL on its own and a pass together with prompt screening (CDX-D3-02);
 - HS-D10-03 is gone. It read a local activity database from the author's own setup. Without that
@@ -157,6 +167,12 @@ UNKNOWN results are shown and left out of the score.
   it a regex. In Codex every matcher is a regex, and `apply_patch`, `Edit` and `Write` are three names
   of one tool, so a matcher for any of them covers every file edit.
 - **`[features] hooks = false` switches Codex hooks off** in every check.
+- **Hooks written in Codex's `config.toml` are still not read, and the report now says so** instead of
+  calling the tools ungoverned.
+- The advice for Codex no longer names `approval_policy = "untrusted"`. Codex has retired that value, and
+  it can keep Codex from starting. A file that still has it passes CDX-D4-03 as before.
+- HS-D5-01 names exactly the guards that are missing.
+- The GitHub Action's message for exit 2 names a broken config file and an unwritable report too.
 
 The entry for 1.14.0 below holds the remaining fixes in detail.
 
@@ -164,7 +180,7 @@ The entry for 1.14.0 below holds the remaining fixes in detail.
 
 Prepared on December 24, 2026. There is no `v1.14.0` tag, no GitHub release and no package on PyPI.
 A copy installed straight from `main` between December 24 and the release of 1.15.0 calls itself
-1.14.0, with a rubric from 1.9.0 to 1.9.3. If `harness-scorecard --version` prints 1.14.0, replace
+1.14.0, with a rubric from 1.9.0 to 1.9.4. If `harness-scorecard --version` prints 1.14.0, replace
 the copy with 1.15.0.
 
 Copies with rubric 1.9.0 give wrong grades. Their secret-folder check read absolute paths the wrong
@@ -189,7 +205,8 @@ no released version had them and their removal moves no grade.
   metadata, and async PreToolUse/PermissionRequest hooks are excluded from blocking evidence.
 - **CDX-D5-01 and HS-D5-01 require every config-write route.** Hook protection must cover Bash,
   Edit, and Write; incomplete coverage is PARTIAL.
-- **Codex `default_permissions` profiles are resolved before `sandbox_mode`.** Built-in profiles
+- **Codex `default_permissions` profiles are resolved.** (This version let them win over
+  `sandbox_mode`, which was wrong and is corrected above.) Built-in profiles
   use their documented boundaries, including `:danger-full-access`; unresolved profiles make
   sandbox-dependent checks UNKNOWN.
 - **Claims require a blocking hook on the relevant tool lane.** Stop-only or other non-blocking
