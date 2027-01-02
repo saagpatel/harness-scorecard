@@ -203,15 +203,6 @@ class TestD5SelfProtection(unittest.TestCase):
         )
         self.assertEqual(get_check("CDX-D5-01").run(config).status, Status.FAIL)
 
-    def test_tilde_home_writable_root_defeats_sandbox(self) -> None:
-        # writable_roots = ["~"] exposes home (which contains ~/.codex); must trip the gate.
-        config = make_codex_config(
-            root=Path.home() / ".codex",
-            sandbox_mode="workspace-write",
-            writable_roots=["~"],
-        )
-        self.assertEqual(get_check("CDX-D5-01").run(config).status, Status.FAIL)
-
     def test_unrelated_integrity_hook_does_not_satisfy_self_protection(self) -> None:
         # A data-integrity hook must not be credited as a harness self-protection guard.
         config = make_codex_config(

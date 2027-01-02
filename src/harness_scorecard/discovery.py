@@ -91,12 +91,17 @@ class HarnessConfig:
         home = _known_home(self.root)
         in_home = path.startswith("~/")
         rules = [(r, False) for r in self.deny] + [(r, True) for r in self.project_deny]
+        covered: set[int] = set()
         for entry, from_project in rules:
             parsed = _parse_deny_rule(entry)
             if parsed is None or parsed[0] != tool:
                 continue
             pattern = _rule_pattern(parsed[1], home, in_home=in_home, from_project=from_project)
-            if pattern and all(_covers(pattern, s) for s in _path_samples(path, pattern, home)):
+            if pattern is None:
+                continue
+            samples = _path_samples(path, pattern, home)
+            covered.update(i for i, sample in enumerate(samples) if _covers(pattern, sample))
+            if len(covered) == len(samples):
                 return True
         return False
 
@@ -224,6 +229,8 @@ def _rule_pattern(
         return None
     if text.startswith("/"):
         return text[1:] if from_project else None
+    if text.startswith("./"):  # the same as without it, but a bare name then has no depth
+        return text[2:]
     return text if "/" in text else f"**/{text}"
 
 
@@ -248,7 +255,8 @@ def _path_samples(path: str, pattern: str, home: str | None) -> list[str]:
     """
     if path == "**/.env*":
         project = "/<root>/<project>/" if pattern.startswith("/") else ""
-        return [project + ".env", project + "<folder>/.env.local"]
+        names = (".env", "<folder>/.env", ".env.<name>", "<folder>/.env.<name>")
+        return [project + name for name in names]
     root = (home or _ANY_HOME) + path.lower().removeprefix("~").rstrip("/")
     return [root + "/<file>", root + "/<folder>/<file>"]
 

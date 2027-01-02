@@ -104,7 +104,7 @@ runs:
           exit 1
         fi
         if [ "$SCAN_CODE" = "2" ]; then
-          echo "::error::harness-scorecard found no harness at the configured path."
+          echo "::error::harness-scorecard could not grade the configured path: no harness there, a broken or unreadable config file, or a report that could not be written."
           printf 'path: %s\n' "$HS_PATH"
           exit 1
         fi

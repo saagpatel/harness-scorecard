@@ -55,7 +55,46 @@ All notable changes to Harness Scorecard are documented here. The format follows
 - **`[features] hooks = false` switches Codex hooks off** in every check. Until now only its old name
   `codex_hooks` did, so switched-off hooks still earned credit.
 
-Rubric version: **1.9.3**. No checks or weights were added or changed.
+- **Codex settings are read as Codex's own pages describe them (January 1, 2027). Your grade may
+  change.**
+  - `sandbox_mode` wins over `default_permissions`, as in 1.13.1. `danger-full-access` there never
+    counts as a sandbox, whatever profile stands beside it.
+  - Codex filters secret-looking environment variables only with `ignore_default_excludes = false`.
+    Without that line CDX-D1-01 is now PARTIAL instead of PASS, unless `inherit` is `"none"` or
+    `"core"` or you list the names to keep. Such a list counts only if none of its patterns can keep
+    a name such as `GITHUB_TOKEN`; `*_*` and `AWS_*` do not count. The D cap still needs `true` or a secret in `set`.
+  - With full access and no `web_search` line, web search is live, and CDX-D2-02 fails.
+  - `.*` and `^.*$` count as matchers for every tool in CDX-D3-01 and CDX-D3-02.
+  - The home folder as a writable root no longer fails CDX-D5-01: `~/.codex` stays read-only there.
+  - One limit for subagents is enough for CDX-D7-01, also under its new name
+    `max_concurrent_threads_per_session`. A role's own `approval_policy` no longer fails CDX-D7-02,
+    because Codex ignores it. Reviewer roles in `agents/*.toml` count for CDX-D6-02.
+  - `PermissionRequest` hooks alone are PARTIAL in CDX-D3-01, because they run only when Codex is about
+    to ask. A `PreCompact` hook counts for CDX-D8-02.
+  - `AGENTS.override.md` is read before `AGENTS.md`, and an empty file does not count (CDX-D5-02).
+  - Session history counts as saved unless `persistence = "none"`.
+  - `hooks_enabled` is not a Codex setting and is ignored.
+  - The advice no longer names `approval_policy = "untrusted"`, which Codex has retired.
+- **Hooks written in Codex's `config.toml` are still not read, and the report now says so** instead of
+  calling the tools ungoverned.
+- **A hard-deny claim needs a guard only on the tools that can do it** (HS-D5-04, CDX-D5-04). A claim
+  about a command, such as `--no-verify`, needs the shell only. In Codex a claim about reading needs
+  the shell only, because Codex has no separate tool for reading.
+- HS-D1-01 counts deny rules for `.env` files together: `Read(**/.env)` with `Read(**/.env.*)`
+  passes. `Read(./**/.env*)` counts like `Read(**/.env*)`.
+- HS-D5-01 names the guards that are missing and no longer mentions a read guard that is not there.
+- The GitHub Action's message for exit 2 also names a broken config file and an unwritable report.
+
+### Known limits
+
+- Codex with full access and `approval_policy = "never"` can still reach a B when enough hooks are
+  there. 1.13.1 does the same.
+- A granular approval policy with everything switched off still counts as a brake in CDX-D4-01,
+  although it never asks anyone. 1.13.1 does the same.
+- `[features] web_search_request`, Codex's old switch for live web search, is not read. 1.13.1 does
+  not read it either.
+
+Rubric version: **1.9.4**. No checks or weights were added or changed.
 
 ## [1.14.0] - 2026-12-24
 
@@ -79,7 +118,8 @@ scan on the new version before you move to it, and use `diff` (it now warns when
   metadata, and async PreToolUse/PermissionRequest hooks are excluded from blocking evidence.
 - **CDX-D5-01 and HS-D5-01 require every config-write route.** Hook protection must cover Bash,
   Edit, and Write; incomplete coverage is PARTIAL.
-- **Codex `default_permissions` profiles are resolved before `sandbox_mode`.** Built-in profiles
+- **Codex `default_permissions` profiles are resolved.** (This version let them win over
+  `sandbox_mode`, which was wrong and is corrected above.) Built-in profiles
   use their documented boundaries, including `:danger-full-access`; unresolved profiles make
   sandbox-dependent checks UNKNOWN.
 - **Claims require a blocking hook on the relevant tool lane.** Stop-only or other non-blocking

@@ -133,6 +133,15 @@ def codex_matcher_matches_tool(matcher: str, tool_name: str) -> bool:
     return any(_regex_matches(matcher, name) for name in names)
 
 
+# Names of unrelated Codex tools (hooks.md, "Tool coverage"), and one that no list can hold.
+_CODEX_PROBES = ("Bash", "apply_patch", "mcp__server__tool", "update_plan", "<any other tool>")
+
+
+def codex_matcher_is_universal(matcher: str) -> bool:
+    """Whether a Codex matcher fires for every tool: empty, ``*`` or a regex such as ``.*``."""
+    return all(codex_matcher_matches_tool(matcher, name) for name in _CODEX_PROBES)
+
+
 def matcher_covers(
     registered: str, wanted: str | None, matches: Matches = matcher_matches_tool
 ) -> bool:

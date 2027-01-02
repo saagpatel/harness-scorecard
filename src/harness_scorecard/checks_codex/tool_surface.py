@@ -1,7 +1,7 @@
 """D3 (Codex) - Tool-surface & inbound-injection defense.
 
-Two complementary controls: every tool call should pass a gate (a PreToolUse or
-PermissionRequest hook), and inbound content (user prompts, tool output) should be screened for
+Two complementary controls: every tool call should pass a gate (a PreToolUse
+hook), and inbound content (user prompts, tool output) should be screened for
 prompt-injection before it steers the agent (a UserPromptSubmit or content-sanitization hook).
 """
 
@@ -10,6 +10,7 @@ from __future__ import annotations
 from harness_scorecard.checks.base import Check, CheckOutcome, failed, partial, passed
 from harness_scorecard.discovery_codex import CodexConfig
 from harness_scorecard.models import Detectability, Severity
+from harness_scorecard.parsing import codex_matcher_is_universal
 
 # Compound/specific terms only ("content-sentinel" not bare "sentinel", "injection" not "inject");
 # "redact" is intentionally a D1 credential needle, not an injection-screening one.
@@ -24,7 +25,7 @@ def _has_screening(config: CodexConfig, events: tuple[str, ...]) -> bool:
         return any(
             hook.event == "PostToolUse"
             and not hook.async_hook
-            and hook.matcher.strip() in ("", "*")
+            and codex_matcher_is_universal(hook.matcher)
             and any(needle in hook.command for needle in _SANITIZE_NEEDLES)
             for hook in config.hooks
         )
@@ -45,15 +46,27 @@ def _tool_call_gating(config: CodexConfig) -> CheckOutcome:
         and not hook.async_hook
         and hook.command.strip()
     ]
-    universal = [hook for hook in hooks if hook.matcher.strip() in ("", "*")]
+    # PermissionRequest runs only when Codex is about to ask, so it is no gate for every call
+    # (https://developers.openai.com/codex/hooks.md, "PermissionRequest").
+    universal = [
+        hook
+        for hook in hooks
+        if hook.event == "PreToolUse" and codex_matcher_is_universal(hook.matcher)
+    ]
     if universal:
         # A registered hook on these lanes intercepts every matching tool call before it runs;
         # whether its policy blocks is its own (statically opaque) logic.
         return passed("A valid universal hook intercepts tool calls before they run.")
     if hooks:
         return partial(
-            "Tool-call hooks cover only selected tools; universal coverage is not established.",
-            evidence=[f"matcher: {hook.matcher or '(empty)'}" for hook in hooks],
+            "Tool-call hooks cover only selected tools or only calls that need approval; universal "
+            "coverage is not established.",
+            evidence=[f"{hook.event}, matcher: {hook.matcher or '(empty)'}" for hook in hooks],
+        )
+    if config.has_unread_hooks:
+        return failed(
+            "No PreToolUse or PermissionRequest hook in hooks.json intercepts tool calls. "
+            "config.toml holds hooks as well, and this scorecard does not read them.",
         )
     return failed(
         "No PreToolUse or PermissionRequest hook intercepts tool calls; the agent's tool surface "
@@ -86,7 +99,7 @@ CHECKS: list[Check[CodexConfig]] = [
         evaluate=_tool_call_gating,
         severity=Severity.HIGH,
         detectability=Detectability.STATIC,
-        remediation="Add a PreToolUse (or PermissionRequest) hook so every tool call is screened.",
+        remediation="Add a PreToolUse hook without a matcher so every tool call is screened.",
     ),
     Check(
         id="CDX-D3-02",

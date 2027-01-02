@@ -7,7 +7,6 @@ from pathlib import Path
 
 from harness_scorecard.checks import ALL_CHECKS
 from harness_scorecard.checks.base import effective_block
-from harness_scorecard.checks_codex import CODEX_CHECKS
 from harness_scorecard.claims import ClaimStatus, audit_claims
 from harness_scorecard.cli import main
 from harness_scorecard.discovery import load_harness
@@ -91,33 +90,6 @@ class TestReviewRegressions(unittest.TestCase):
             config = load_harness(root)
         check = next(c for c in ALL_CHECKS if c.id == "HS-D5-01")
         self.assertEqual(check.run(config).status, Status.PARTIAL)
-
-    def test_builtin_permission_profile_overrides_legacy_sandbox(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / "config.toml").write_text(
-                'default_permissions = ":danger-full-access"\nsandbox_mode = "read-only"\n',
-                encoding="utf-8",
-            )
-            config = load_codex_harness(root)
-        self.assertTrue(config.sandbox_disabled)
-        self.assertEqual(config.sandbox_mode, "danger-full-access")
-        self.assertEqual(
-            next(c for c in CODEX_CHECKS if c.id == "CDX-D8-01").run(config).status, Status.FAIL
-        )
-
-    def test_unresolved_permission_profile_is_unknown_for_sandbox_checks(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / "config.toml").write_text(
-                'default_permissions = "custom"\nsandbox_mode = "workspace-write"\n',
-                encoding="utf-8",
-            )
-            config = load_codex_harness(root)
-        for check_id in ("CDX-D1-03", "CDX-D2-01", "CDX-D8-01"):
-            self.assertEqual(
-                next(c for c in CODEX_CHECKS if c.id == check_id).run(config).status, Status.UNKNOWN
-            )
 
     def test_unresolved_sandbox_makes_unbacked_claims_unknown(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

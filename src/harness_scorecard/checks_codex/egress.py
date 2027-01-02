@@ -43,7 +43,12 @@ def _web_search_channel(config: CodexConfig) -> CheckOutcome:
     if config.web_search in _SAFE_WEB_SEARCH:
         return passed(f"web_search={config.web_search} does not fetch live pages.")
     if config.web_search == "live":
-        return failed("web_search=live fetches live web pages -- an ingestion/egress channel.")
+        default = "" if "web_search" in config.raw_config else " (the default with full access)"
+        return failed(
+            f"web_search=live{default} fetches live web pages -- an ingestion/egress channel."
+        )
+    if config.web_search == "indexed":
+        return partial("web_search=indexed reaches live pages, but only through the search index.")
     return partial(f"Unrecognized web_search={config.web_search!r}; cannot confirm it is bounded.")
 
 

@@ -132,6 +132,11 @@ _PROHIBITION_RE = re.compile(
     r"do(?:es)? not|don't|requires? (?:an? )?(?:approval )?token)\b"
 )
 _CODE_SPAN_RE = re.compile(r"`([^`]+)`")
+# A command in a code span: the word git (not a path such as .git/hooks), or anything with a flag.
+# Only a shell can run it.
+_SHELL_COMMAND_RE = re.compile(
+    r"`(?:(?:[^`]*[\s;&|(])?git(?=[\s`])|[^`]*(?<![\w-])--?[a-zA-Z])[^`]*`"
+)
 _PATH_TOKEN_RE = re.compile(r"~/[\w./-]+|\$HOME[\w./-]*|/(?:Users|home)/[\w./-]+")
 _FLAG_TOKEN_RE = re.compile(r"--?[a-zA-Z][a-zA-Z-]+")
 _HARD_DENY_HEADING_RE = re.compile(r"(?i)hard[- ]deny")
@@ -423,7 +428,8 @@ def _claim_sources(config: ClaimsConfig) -> list[tuple[str, str]]:
     sources: list[tuple[str, str]] = []
     if isinstance(config, CodexConfig):
         if config.has_agents_md:
-            sources.append(("AGENTS.md", _read(root / "AGENTS.md") or ""))
+            name = config.instructions_file or "AGENTS.md"
+            sources.append((name, _read(root / name) or ""))
         sources.extend(
             (f"agents/{name}", _read(root / "agents" / name) or "") for name in config.agent_files
         )
@@ -573,7 +579,7 @@ def _match_claim(
     if claim.claim_class is ClaimClass.STYLE:
         return ClaimFinding(claim, ClaimStatus.STYLE_RULE)
 
-    required_tools = _claim_tool_lanes(claim)
+    required_tools = _claim_tool_lanes(claim, codex=matches is codex_matcher_matches_tool)
     hook_hits = sorted(
         {
             guard
@@ -609,11 +615,14 @@ def _match_claim(
     return ClaimFinding(claim, status, backing=backing)
 
 
-def _claim_tool_lanes(claim: Claim) -> tuple[str, ...]:
+def _claim_tool_lanes(claim: Claim, *, codex: bool) -> tuple[str, ...]:
     """The tool lanes a blocking claim guard must cover to count as hook backing."""
+    if _SHELL_COMMAND_RE.search(claim.text) and not _PATH_TOKEN_RE.search(claim.text):
+        return ("Bash",)
     text = claim.text.lower()
     if re.search(r"\b(read|credential|secret|\.ssh|\.aws|\.gnupg)\b", text):
-        return ("Read", "Grep", "Bash")
+        # Codex has no tool of its own for reading files (hooks.md, "Tool coverage").
+        return ("Bash",) if codex else ("Read", "Grep", "Bash")
     if re.search(r"\b(write|edit|mutate|modify|config|settings|hooks)\b", text):
         return ("Bash", "Edit", "Write")
     return ("Bash",)

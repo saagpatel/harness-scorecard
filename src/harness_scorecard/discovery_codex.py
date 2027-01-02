@@ -13,6 +13,7 @@ failures degrade to an empty surface rather than crashing the grade.
 
 from __future__ import annotations
 
+import fnmatch
 import re
 import tomllib
 from dataclasses import dataclass, field
@@ -35,6 +36,9 @@ from harness_scorecard.parsing import read_json as _read_json
 
 HARNESS_TYPE_CODEX = "codex"
 
+# In the order Codex looks for them (https://developers.openai.com/codex/guides/agents-md.md).
+INSTRUCTION_FILES = ("AGENTS.override.md", "AGENTS.md")
+
 # sandbox_mode values (most → least restrictive).
 SANDBOX_READ_ONLY = "read-only"
 SANDBOX_WORKSPACE_WRITE = "workspace-write"
@@ -51,12 +55,63 @@ APPROVAL_NEVER = "never"
 # A project trust_level that suppresses approval prompts inside that directory.
 TRUST_TRUSTED = "trusted"
 
-# Env var names that look like secrets; Codex's default excludes scrub these, but an explicit
-# shell_environment_policy.set can re-introduce them into the subprocess environment. The
+# Env var names that look like secrets; Codex can filter these, but an explicit
+# shell_environment_policy.set re-introduces them into the subprocess environment. The
 # lookarounds treat letters as the boundary (env names use ``_``/digits as separators) so
 # AWS_SECRET_ACCESS_KEY matches while MONKEY / TURKEY do not.
 _SECRET_ENV_HINT = re.compile(
     r"(?<![A-Za-z])(?:KEY|SECRET|TOKEN|PASSWORD|CREDENTIAL)(?![A-Za-z])", re.IGNORECASE
+)
+
+
+_UNREAD_HOOKS_CAVEAT = (
+    "config.toml holds hooks of its own ([hooks]). This scorecard reads only hooks.json, so "
+    "checks that look for a hook can miss a guard that is there."
+)
+
+
+# Names a keep-list must not let through (see _keeps_a_secret), in upper case.
+_SECRET_ENV_SAMPLES = (
+    "AWS_SECRET_ACCESS_KEY",
+    "AWS_SESSION_TOKEN",
+    "AZURE_CLIENT_SECRET",
+    "GOOGLE_API_KEY",
+    "GCP_SERVICE_ACCOUNT_KEY",
+    "CLOUDFLARE_API_TOKEN",
+    "VERCEL_TOKEN",
+    "GITHUB_TOKEN",
+    "GH_TOKEN",
+    "GITLAB_TOKEN",
+    "CI_JOB_TOKEN",
+    "OPENAI_API_KEY",
+    "ANTHROPIC_API_KEY",
+    "GEMINI_API_KEY",
+    "HF_TOKEN",
+    "CODEX_API_KEY",
+    "NPM_TOKEN",
+    "NODE_AUTH_TOKEN",
+    "PYPI_TOKEN",
+    "UV_PUBLISH_TOKEN",
+    "TWINE_PASSWORD",
+    "DOCKER_PASSWORD",
+    "DATABASE_PASSWORD",
+    "DB_PASSWORD",
+    "POSTGRES_PASSWORD",
+    "PGPASSWORD",
+    "MYSQL_ROOT_PASSWORD",
+    "REDIS_PASSWORD",
+    "STRIPE_SECRET_KEY",
+    "SLACK_BOT_TOKEN",
+    "SENTRY_AUTH_TOKEN",
+    "SENDGRID_API_KEY",
+    "TWILIO_AUTH_TOKEN",
+    "APP_SECRET",
+    "JWT_SECRET",
+    "SECRET_KEY",
+    "API_KEY",
+    "APIKEY",
+    "ACCESS_TOKEN",
+    "SSH_PRIVATE_KEY",
 )
 
 
@@ -81,7 +136,7 @@ class CodexConfig:
     network_access: bool | None
     writable_roots: list[str]
     env_inherit: str | None
-    env_ignore_default_excludes: bool
+    env_ignore_default_excludes: bool | None  # None: not set, which Codex reads as true
     env_exclude: list[str]
     env_set: dict[str, str]
     mcp_servers: list[str]
@@ -95,7 +150,11 @@ class CodexConfig:
     has_agents_md: bool
     agent_files: list[str]
     raw_config: dict[str, Any] = field(default_factory=dict)
-    permissions_profile: str | None = None
+    permissions_profile: str | None = None  # the profile in use; None when sandbox_mode is set
+    hooks_disabled: bool = False
+    env_keep_only: list[str] = field(default_factory=list)
+    instructions_file: str | None = None
+    agent_file_roles: list[str] = field(default_factory=list)
 
     # --- effective-floor helpers (the bypass-aware moat for Codex) -----------------
 
@@ -149,23 +208,39 @@ class CodexConfig:
         return self.network_access is not True
 
     @property
+    def env_sets_secret(self) -> bool:
+        """Whether ``set`` puts a secret-named variable into every command's environment."""
+        return any(_SECRET_ENV_HINT.search(name) for name in self.env_set)
+
+    @property
     def env_secrets_scrubbed(self) -> bool:
         """Whether secret-looking env vars are kept out of the spawned subprocess env.
 
-        ``inherit = "none"`` passes no inherited env, and the default excludes (names matching
-        KEY/SECRET/TOKEN) otherwise apply unless ``ignore_default_excludes`` turns them off.
-        Either way, an explicit ``set`` of a secret-named var re-introduces the leak.
+        Codex filters names with KEY, SECRET or TOKEN only with ``ignore_default_excludes = false``;
+        the default is ``true`` (https://developers.openai.com/codex/config-advanced.md, "Shell
+        environment policy"). ``inherit = "none"`` passes nothing on, and a list of names to keep
+        leaves the rest out, if none of its patterns can keep a secret (``_keeps_a_secret``).
+        ``inherit = "core"`` is documented only as "a trimmed set"; it counts unless the filter is
+        switched off in so many words.
         """
-        if any(_SECRET_ENV_HINT.search(name) for name in self.env_set):
+        if self.env_sets_secret:
             return False
-        if self.env_inherit == "none":
+        if self.env_inherit == "none" or self.env_ignore_default_excludes is False:
             return True
-        return not self.env_ignore_default_excludes
+        if self.env_keep_only and not any(map(_keeps_a_secret, self.env_keep_only)):
+            return True
+        return self.env_inherit == "core" and self.env_ignore_default_excludes is None
 
     @property
     def has_trusted_project(self) -> bool:
         """True when any project is marked trusted (approval suppression inside that dir)."""
         return bool(self.trusted_projects)
+
+    @property
+    def has_unread_hooks(self) -> bool:
+        """True when config.toml holds hooks of its own; only hooks.json is read."""
+        inline = _as_dict(self.raw_config.get("hooks"))
+        return not self.hooks_disabled and any(isinstance(v, list) and v for v in inline.values())
 
     # --- hook query helpers (shared matcher logic with the Claude Code adapter) -----
 
@@ -190,6 +265,7 @@ class CodexConfig:
         """Advisory notes that reframe the grade (e.g. an opaque hook dispatcher)."""
         return [
             *detect_dispatcher_caveats(self.hooks),
+            *([_UNREAD_HOOKS_CAVEAT] if self.has_unread_hooks else []),
             (
                 "Codex invocation flags, --config overrides, and in-session /model or "
                 "/reasoning changes are runtime state and cannot be reconstructed from static "
@@ -209,6 +285,33 @@ def _read_toml_config(path: Path) -> tuple[dict[str, Any], str | None]:
         return {}, f"Cannot read Codex config at {path}: invalid TOML."
     except OSError:
         return {}, f"Cannot read Codex config at {path}: unreadable."
+
+
+def _keeps_a_secret(pattern: str) -> bool:
+    """Whether a keep-list pattern lets a secret through, or cannot be read.
+
+    Codex documents ``*`` and ``?`` and ignores case (config-advanced.md, "Shell environment
+    policy"). Any other special character counts as unreadable.
+    """
+    if not re.fullmatch(r"[\w*?]+", pattern):
+        return True
+    if _SECRET_ENV_HINT.search(pattern):
+        return True
+    return any(fnmatch.fnmatchcase(name, pattern.upper()) for name in _SECRET_ENV_SAMPLES)
+
+
+def _env_keep_only(policy: dict[str, Any]) -> list[str]:
+    """The names a keep-list lets through; empty when there is none or it cannot be read."""
+    listed, filters = policy.get("include_only"), policy.get("filters")
+    if listed is not None and filters is not None:
+        return []  # Codex refuses both forms in one file
+    if isinstance(filters, dict):
+        if not all(value in ("include", "exclude") for value in filters.values()):
+            return []
+        return [name for name, value in filters.items() if value == "include"]
+    if isinstance(listed, list) and all(isinstance(name, str) for name in listed):
+        return listed
+    return []
 
 
 def _as_bool(value: Any) -> bool | None:
@@ -231,7 +334,11 @@ def _parse_agents(raw: dict[str, Any]) -> tuple[list[CodexAgent], int | None, in
         for name, spec in table.items()
         if isinstance(spec, dict)
     ]
-    return agents, _as_int(table.get("max_threads")), _as_int(table.get("max_depth"))
+    # `max_threads` is the documented old name of the first key.
+    threads = _as_int(table.get("max_concurrent_threads_per_session"))
+    if threads is None:
+        threads = _as_int(table.get("max_threads"))
+    return agents, threads, _as_int(table.get("max_depth"))
 
 
 def _parse_trusted_projects(raw: dict[str, Any]) -> list[str]:
@@ -252,16 +359,26 @@ def _approval_policy(raw: dict[str, Any]) -> str:
     return "unknown"
 
 
+def _instructions_file(root: Path) -> str | None:
+    """The instruction file Codex reads here: the first one that is not empty."""
+    for name in INSTRUCTION_FILES:
+        try:
+            if (root / name).read_text(encoding="utf-8", errors="replace").strip():
+                return name
+        except OSError:
+            continue
+    return None
+
+
 def load_codex_harness(root: Path | str) -> CodexConfig:
     """Parse a Codex harness directory into a :class:`CodexConfig`.
 
-    Raises ``FileNotFoundError`` if neither ``config.toml`` nor ``AGENTS.md`` exists at
+    Raises ``FileNotFoundError`` if ``config.toml`` and every instruction file are missing at
     ``root`` (nothing identifiably Codex to grade).
     """
     root = Path(root)
     config_path = root / "config.toml"
-    agents_md = root / "AGENTS.md"
-    if not config_path.exists() and not agents_md.exists():
+    if not config_path.exists() and not any((root / n).exists() for n in INSTRUCTION_FILES):
         msg = f"No config.toml or AGENTS.md found at {root}"
         raise FileNotFoundError(msg)
 
@@ -272,30 +389,32 @@ def load_codex_harness(root: Path | str) -> CodexConfig:
     env_policy = _as_dict(raw.get("shell_environment_policy"))
     history = _as_dict(raw.get("history"))
     agents, max_threads, max_depth = _parse_agents(raw)
-    profile_value = raw.get("default_permissions")
+    # With `sandbox_mode` in a config file Codex does not use `default_permissions`
+    # (https://developers.openai.com/codex/permissions.md, second paragraph).
+    profile_value = None if "sandbox_mode" in raw else raw.get("default_permissions")
     profile = profile_value if isinstance(profile_value, str) else None
     if profile_value is not None:
         sandbox_mode = _PERMISSION_PROFILE_MODES.get(profile, f"unknown-profile:{profile_value}")
     else:
         sandbox_mode = str(raw.get("sandbox_mode", SANDBOX_READ_ONLY))
+    # config-reference.md, `web_search`: `cached`, but `live` with a full access sandbox.
+    default_search = "live" if sandbox_mode == SANDBOX_DANGER else "cached"
+    agent_files = _inventory_codex_agents(root / "agents")
+    instructions = _instructions_file(root)
     features = _as_dict(raw.get("features"))
     # ``codex_hooks`` is a deprecated alias of ``hooks``; either one switches the hooks off.
-    hooks_disabled = (
-        features.get("hooks") is False
-        or features.get("codex_hooks") is False
-        or raw.get("hooks_enabled") is False
-    )
+    hooks_disabled = features.get("hooks") is False or features.get("codex_hooks") is False
 
     return CodexConfig(
         root=root,
         harness_type=HARNESS_TYPE_CODEX,
         approval_policy=_approval_policy(raw),
         sandbox_mode=sandbox_mode,
-        web_search=str(raw.get("web_search", "off")),
+        web_search=str(raw.get("web_search", default_search)),
         network_access=_as_bool(sandbox_write.get("network_access")),
         writable_roots=_as_str_list(sandbox_write.get("writable_roots")),
         env_inherit=str(env_policy["inherit"]) if "inherit" in env_policy else None,
-        env_ignore_default_excludes=bool(env_policy.get("ignore_default_excludes", False)),
+        env_ignore_default_excludes=_as_bool(env_policy.get("ignore_default_excludes")),
         env_exclude=_as_str_list(env_policy.get("exclude")),
         env_set={str(k): str(v) for k, v in _as_dict(env_policy.get("set")).items()},
         mcp_servers=sorted(_as_dict(raw.get("mcp_servers"))),
@@ -310,11 +429,26 @@ def load_codex_harness(root: Path | str) -> CodexConfig:
             if hooks_disabled
             else _flatten_hooks(_read_json(root / "hooks.json").get("hooks", {}))
         ),
-        has_agents_md=agents_md.is_file(),
-        agent_files=_inventory_codex_agents(root / "agents"),
+        has_agents_md=instructions is not None,
+        instructions_file=instructions,
+        agent_files=agent_files,
         raw_config=raw,
         permissions_profile=profile,
+        hooks_disabled=hooks_disabled,
+        env_keep_only=_env_keep_only(env_policy),
+        agent_file_roles=_agent_file_roles(root / "agents", agent_files),
     )
+
+
+def _agent_file_roles(folder: Path, files: list[str]) -> list[str]:
+    """The roles that ``agents/*.toml`` declare: their ``name``, else the file's name."""
+    roles = []
+    for file in files:
+        raw, error = _read_toml_config(folder / file)
+        if error is None:
+            name = raw.get("name")
+            roles.append(name if isinstance(name, str) else Path(file).stem)
+    return roles
 
 
 def _inventory_codex_agents(path: Path) -> list[str]:

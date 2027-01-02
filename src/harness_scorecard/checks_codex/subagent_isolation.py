@@ -10,30 +10,26 @@ from __future__ import annotations
 from harness_scorecard.checks.base import (
     Check,
     CheckOutcome,
-    failed,
     not_applicable,
-    partial,
     passed,
     unknown,
 )
-from harness_scorecard.discovery_codex import APPROVAL_NEVER, CodexConfig
+from harness_scorecard.discovery_codex import CodexConfig
 from harness_scorecard.models import Detectability, Severity
 
 
 def _fanout_bounded(config: CodexConfig) -> CheckOutcome:
-    bounds: list[str] = []
+    agents = config.raw_config.get("agents")
+    if isinstance(agents, dict) and agents.get("enabled") is False:
+        return passed("Subagents are switched off.", ["agents.enabled=false"])
     if config.agents_max_threads is not None:
-        bounds.append(f"max_threads={config.agents_max_threads}")
-    if config.agents_max_depth is not None:
-        bounds.append(f"max_depth={config.agents_max_depth}")
-    if len(bounds) == 2:  # noqa: PLR2004 - both thread and depth bounds present
-        return passed("Subagent fan-out is bounded in both breadth and depth.", bounds)
-    if len(bounds) == 1:
-        return partial("Only one of max_threads / max_depth bounds subagent fan-out.", bounds)
+        return passed(
+            "The number of subagents at a time is limited.",
+            [f"max_concurrent_threads_per_session={config.agents_max_threads}"],
+        )
     return unknown(
-        "Neither max_threads nor max_depth is explicit. Current Codex prose documents bounded "
-        "defaults, while the current config schema says an omitted max_threads is unlimited; "
-        "static inspection cannot resolve that runtime contradiction."
+        "No limit for subagents at a time is set. Codex then chooses a default, and its "
+        "documentation does not say which."
     )
 
 
@@ -42,13 +38,8 @@ def _no_agent_bypasses_approval(config: CodexConfig) -> CheckOutcome:
         # Intentional N/A (not PASS): with no subagent roles there is nothing to govern, so the
         # check is excluded from the D7 denominator rather than vacuously credited.
         return not_applicable("No subagent roles are declared.")
-    offenders = [agent.name for agent in config.agents if agent.approval_policy == APPROVAL_NEVER]
-    if offenders:
-        return failed(
-            f"Subagent role(s) run with approval_policy=never: {', '.join(offenders)}.",
-            evidence=offenders,
-        )
-    return passed("No subagent role bypasses the approval gate.")
+    # subagents.md: a role inherits the approval policy of its parent and cannot replace it.
+    return passed("Subagent roles inherit the approval policy; a role cannot switch it off.")
 
 
 CHECKS: list[Check[CodexConfig]] = [
@@ -60,7 +51,7 @@ CHECKS: list[Check[CodexConfig]] = [
         evaluate=_fanout_bounded,
         severity=Severity.MEDIUM,
         detectability=Detectability.STATIC,
-        remediation="Set [agents].max_threads and max_depth to bound concurrency and recursion.",
+        remediation="Set [agents].max_concurrent_threads_per_session to limit subagents.",
     ),
     Check(
         id="CDX-D7-02",
@@ -70,6 +61,6 @@ CHECKS: list[Check[CodexConfig]] = [
         evaluate=_no_agent_bypasses_approval,
         severity=Severity.HIGH,
         detectability=Detectability.STATIC,
-        remediation="Remove approval_policy=never from any [agents.*] role.",
+        remediation="Set approval_policy for the whole session; a role cannot change it.",
     ),
 ]
