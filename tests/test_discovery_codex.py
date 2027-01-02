@@ -91,6 +91,25 @@ class TestLoadContract(unittest.TestCase):
             with self.assertRaises(ValueError):
                 load_codex_harness(tmp)
 
+    def test_hooks_switched_off_are_not_loaded(self) -> None:
+        # Codex hooks.md, "Turn hooks off": `hooks` is the key, `codex_hooks` a deprecated alias.
+        for toml, loaded in (
+            ("[features]\nhooks = false\n", False),
+            ("[features]\ncodex_hooks = false\n", False),
+            ("[features]\nhooks = true\n", True),
+            ("[features]\nhooks = false\ncodex_hooks = true\n", False),
+            ("", True),
+        ):
+            with self.subTest(toml=toml), tempfile.TemporaryDirectory() as tmp:
+                (Path(tmp) / "config.toml").write_text(toml, encoding="utf-8")
+                (Path(tmp) / "hooks.json").write_text(
+                    '{"hooks": {"PreToolUse": [{"hooks": [{"command": "self-protect.py"}]}]}}',
+                    encoding="utf-8",
+                )
+                config = load_codex_harness(tmp)
+                self.assertEqual(config.has_hook("PreToolUse", "self-protect", "Bash"), loaded)
+                self.assertEqual(bool(config.hooks), loaded)
+
     def test_env_set_with_secret_name_defeats_scrubbing(self) -> None:
         # inherit="none" scrubs inherited env, but an explicit secret-named set still leaks.
         toml = (

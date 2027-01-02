@@ -176,6 +176,25 @@ class TestD5SelfProtection(unittest.TestCase):
         )
         self.assertEqual(get_check("CDX-D5-01").run(config).status, Status.PARTIAL)
 
+    def test_any_name_of_a_file_edit_covers_every_edit_route(self) -> None:
+        # Codex hooks.md, "Tool coverage": apply_patch matches as apply_patch, Edit, or Write.
+        for matcher, expected in (
+            ("Bash|apply_patch", Status.PASS),
+            ("^(Bash|apply_patch)$", Status.PASS),
+            ("Bash|Edit", Status.PASS),
+            ("Bash|Edit|Write", Status.PASS),
+            ("apply_patch", Status.PARTIAL),
+            ("Bash", Status.PARTIAL),
+            ("Bash, Edit", Status.FAIL),  # a regex in Codex, not a list
+        ):
+            with self.subTest(matcher=matcher):
+                config = make_codex_config(
+                    sandbox_mode="danger-full-access",
+                    hooks=[HookEntry("PreToolUse", matcher, "hooks/self-protect.py")],
+                )
+                self.assertEqual(get_check("CDX-D5-01").run(config).status, expected)
+                self.assertEqual(get_check("CDX-D5-03").run(config).status, expected)
+
     def test_writable_root_over_codex_home_defeats_sandbox(self) -> None:
         config = make_codex_config(
             root=Path("/Users/x/.codex"),

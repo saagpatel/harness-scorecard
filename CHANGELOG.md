@@ -45,7 +45,17 @@ All notable changes to Harness Scorecard are documented here. The format follows
   for the tools it matches, and a name that matches no tool, such as `Reed`, earns nothing there.
   The claims audit (HS-D5-04) is unchanged: it compares words and does not check the tool's name.
 
-Rubric version: **1.9.2**. No checks or weights were added or changed.
+- **Claude Code hook matchers are read as Claude Code documents them. Your grade may change.** A
+  matcher of only letters, digits, `_`, `-`, spaces, `,` and `|` is a list of exact names. `Edit, Write`
+  and `Edit | Write` now count like `Edit|Write`. A name counts only for exactly that tool:
+  `mcp__memory` matches no tool, so write `mcp__memory__.*`. Any other character makes a regex, as
+  before.
+- **In Codex a matcher for `apply_patch`, `Edit` or `Write` covers every file edit**, because these are
+  three names of one tool. `Bash|apply_patch` now passes CDX-D5-01 and CDX-D5-03.
+- **`[features] hooks = false` switches Codex hooks off** in every check. Until now only its old name
+  `codex_hooks` did, so switched-off hooks still earned credit.
+
+Rubric version: **1.9.3**. No checks or weights were added or changed.
 
 ## [1.14.0] - 2026-12-24
 
