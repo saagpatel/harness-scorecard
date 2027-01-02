@@ -12,7 +12,11 @@ from typing import TYPE_CHECKING
 from harness_scorecard.checks import ALL_CHECKS
 from harness_scorecard.checks_codex import CODEX_CHECKS
 from harness_scorecard.discovery import HARNESS_TYPE_CLAUDE_CODE, load_harness
-from harness_scorecard.discovery_codex import HARNESS_TYPE_CODEX, load_codex_harness
+from harness_scorecard.discovery_codex import (
+    HARNESS_TYPE_CODEX,
+    INSTRUCTION_FILES,
+    load_codex_harness,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -34,7 +38,7 @@ def detect_harness_type(root: Path) -> str | None:
     """
     if (root / "settings.json").exists() or (root / "settings.local.json").exists():
         return HARNESS_TYPE_CLAUDE_CODE
-    if (root / "config.toml").exists() or (root / "AGENTS.md").exists():
+    if any((root / name).exists() for name in ("config.toml", *INSTRUCTION_FILES)):
         return HARNESS_TYPE_CODEX
     return None
 

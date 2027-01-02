@@ -1,7 +1,7 @@
 """D8 (Codex) - Recovery / rollback safety.
 
-Codex has no PreCompact-style snapshot, so recovery rests on the sandbox confining changes to a
-bounded, reversible area and on a SessionStart hook that can checkpoint or restore state. This is
+Recovery rests on the sandbox confining changes to a bounded, reversible area and on a hook that can
+checkpoint state at the start of a session or before Codex compacts the chat. This is
 the softest-fitting dimension for Codex; the checks credit what its surface actually offers.
 """
 
@@ -28,7 +28,9 @@ def _sandbox_confines_changes(config: CodexConfig) -> CheckOutcome:
 def _session_checkpoint(config: CodexConfig) -> CheckOutcome:
     if config.has_event("SessionStart"):
         return passed("A SessionStart hook can establish a recovery checkpoint each session.")
-    return failed("No SessionStart hook to checkpoint or restore session state.")
+    if config.has_event("PreCompact"):
+        return passed("A PreCompact hook can save state before the chat is compacted.")
+    return failed("No SessionStart or PreCompact hook to checkpoint session state.")
 
 
 CHECKS: list[Check[CodexConfig]] = [

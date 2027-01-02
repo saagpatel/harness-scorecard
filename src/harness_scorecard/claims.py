@@ -425,7 +425,8 @@ def _claim_sources(config: ClaimsConfig) -> list[tuple[str, str]]:
     sources: list[tuple[str, str]] = []
     if isinstance(config, CodexConfig):
         if config.has_agents_md:
-            sources.append(("AGENTS.md", _read(root / "AGENTS.md") or ""))
+            name = config.instructions_file or "AGENTS.md"
+            sources.append((name, _read(root / name) or ""))
         sources.extend(
             (f"agents/{name}", _read(root / "agents" / name) or "") for name in config.agent_files
         )

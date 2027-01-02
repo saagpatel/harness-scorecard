@@ -70,7 +70,9 @@ In Codex:
 - hooks that are switched off with `[features] hooks = false` or its old name `codex_hooks`;
 - hooks before a tool call that are marked `async`;
 - a tool hook that covers only some tools (CDX-D3-01). An empty or missing matcher, `*` and a
-  regex such as `.*` count as "all tools";
+  regex such as `.*` count as "all tools". A `PermissionRequest` hook alone is PARTIAL too, because it
+  runs only when Codex is about to ask;
+- an empty `AGENTS.md` (CDX-D5-02), which Codex skips;
 - injection screening on prompts only, now PARTIAL, or on `PreToolUse` only, now a fail, because tool
   results arrive later, at `PostToolUse` (CDX-D3-02);
 - protection of the harness's own settings that leaves out Bash or file edits (CDX-D5-01, CDX-D5-03);
@@ -101,7 +103,7 @@ In Codex:
   `max_threads` or `enabled = false` is enough; `max_depth` is no longer asked for. Without a limit the
   check is UNKNOWN instead of a fail, because Codex does not say which default it chooses;
 - in Codex: saved session history without a `[history]` line (CDX-D9-02), because Codex saves it by
-  default; a reviewer role in `agents/*.toml` (CDX-D6-02); a role with its own `approval_policy`
+  default; a reviewer role in `agents/*.toml` (CDX-D6-02); a `PreCompact` hook (CDX-D8-02); a role with its own `approval_policy`
   (CDX-D7-02), which Codex ignores; and the home folder as a writable root (CDX-D5-01), because
   `~/.codex` stays read-only there;
 - in Codex: injection screening on `PostToolUse` for all tools by a hook that is not `async`, a fail
@@ -167,6 +169,8 @@ UNKNOWN results are shown and left out of the score.
   it a regex. In Codex every matcher is a regex, and `apply_patch`, `Edit` and `Write` are three names
   of one tool, so a matcher for any of them covers every file edit.
 - **`[features] hooks = false` switches Codex hooks off** in every check.
+- **`AGENTS.override.md` is read before `AGENTS.md`**, as Codex does. Its hard-deny claims are the ones
+  that CDX-D5-04 checks.
 - **Hooks written in Codex's `config.toml` are still not read, and the report now says so** instead of
   calling the tools ungoverned.
 - The advice for Codex no longer names `approval_policy = "untrusted"`. Codex has retired that value, and
