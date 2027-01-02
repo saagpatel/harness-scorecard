@@ -49,8 +49,8 @@ build-backend = "uv_build"
 # Tests use unittest; pytest-cov supplies the locked coverage tool.
 [dependency-groups]
 dev = [{ include-group = "lint" }, { include-group = "test" }]
-lint = ["ruff==0.15.20", "ty==0.0.55"]
-test = ["pytest==9.1.1", "pytest-cov==7.1.0"]
+lint = ["ruff==0.17.8", "ty==0.0.55"]
+test = ["pytest==9.2.0", "pytest-cov==7.1.0"]
 
 [tool.uv]
 # Dependabot brings its own uv (0.13.7 in December 2026). A higher floor stops its updates.
