@@ -132,10 +132,12 @@ _PROHIBITION_RE = re.compile(
     r"do(?:es)? not|don't|requires? (?:an? )?(?:approval )?token)\b"
 )
 _CODE_SPAN_RE = re.compile(r"`([^`]+)`")
-# A command in a code span: the word git (not a path such as .git/hooks), or anything with a flag.
-# Only a shell can run it.
-_SHELL_COMMAND_RE = re.compile(
-    r"`(?:(?:[^`]*[\s;&|(])?git(?=[\s`])|[^`]*(?<![\w-])--?[a-zA-Z])[^`]*`"
+# A command, as the text of one code span: the word git (not a path such as .git/hooks), or
+# anything with a flag. Only a shell can run it.
+_SHELL_COMMAND_RE = re.compile(r"(?:^|[\s;&|(])git(?=\s|$)|(?<![\w-])--?[a-zA-Z]")
+_READ_OR_EDIT_RE = re.compile(
+    r"(?i)\b(?:read(?:s|ing)?|writ\w+|edit(?:s|ed|ing)?|modif\w+|mutat\w+|chang\w+|"
+    r"overwr\w+|rewr\w+|creat\w+|updat\w+)\b"
 )
 _PATH_TOKEN_RE = re.compile(r"~/[\w./-]+|\$HOME[\w./-]*|/(?:Users|home)/[\w./-]+")
 _FLAG_TOKEN_RE = re.compile(r"--?[a-zA-Z][a-zA-Z-]+")
@@ -615,9 +617,18 @@ def _match_claim(
     return ClaimFinding(claim, status, backing=backing)
 
 
+def _is_shell_claim(text: str) -> bool:
+    """Whether a claim is about a command alone, and not about reading or editing a file."""
+    return (
+        any(_SHELL_COMMAND_RE.search(span.strip()) for span in _CODE_SPAN_RE.findall(text))
+        and not _PATH_TOKEN_RE.search(text)
+        and not _READ_OR_EDIT_RE.search(_CODE_SPAN_RE.sub(" ", text))
+    )
+
+
 def _claim_tool_lanes(claim: Claim, *, codex: bool) -> tuple[str, ...]:
     """The tool lanes a blocking claim guard must cover to count as hook backing."""
-    if _SHELL_COMMAND_RE.search(claim.text) and not _PATH_TOKEN_RE.search(claim.text):
+    if _is_shell_claim(claim.text):
         return ("Bash",)
     text = claim.text.lower()
     if re.search(r"\b(read|credential|secret|\.ssh|\.aws|\.gnupg)\b", text):

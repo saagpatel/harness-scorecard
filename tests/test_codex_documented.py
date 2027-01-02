@@ -114,6 +114,16 @@ class TestSecretEnvironment(unittest.TestCase):
             (["*PASS*"], False),
             (["A??_*"], False),
             (["MY_OWN_TOKEN"], False),
+            (["VAULT_*"], False),
+            (["CARGO_*"], False),
+            (["TF_VAR_*"], False),
+            (["TF_TOKEN_*"], False),
+            (["TF_*"], False),
+            (["SUPABASE_*"], False),
+            (["DD_*"], False),
+            (["PATH", "ProgramFiles(x86)"], True),  # without `*` or `?` a name is only itself
+            (["PATH", "ProgramFiles(x86)*"], False),
+            (["PATH", "MY(SECRET_KEY)"], False),
             (["pgpassword"], False),
             (["PATH", "[A-Z]*"], False),  # only `*` and `?` are documented
             (["PATH", ""], False),

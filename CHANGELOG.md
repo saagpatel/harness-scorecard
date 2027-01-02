@@ -84,8 +84,9 @@ In Codex:
   not use the profile, and neither does the scorecard;
 - **no line `ignore_default_excludes = false`** (CDX-D1-01), now PARTIAL. Without it Codex passes variables
   such as `GITHUB_TOKEN` on to every command, and 1.13.1 said the opposite. `inherit = "none"` or `"core"`
-  or a list of names to keep is enough too. The cap at D still needs `ignore_default_excludes = true` or
-  a secret in `set`;
+  is enough too, and so is a list of names to keep if none of its patterns matches one of a fixed set of
+  secret names. A list of `PATH` and `HOME` counts, one with `*_*` or `AWS_*` does not. The cap at D
+  still needs `ignore_default_excludes = true` or a secret in `set`;
 - full access without a `web_search` line (CDX-D2-02), because web search is live then.
 
 **Your grade can go up** because these now earn credit or no longer cost any:
@@ -179,6 +180,18 @@ UNKNOWN results are shown and left out of the score.
 - The GitHub Action's message for exit 2 names a broken config file and an unwritable report too.
 
 The entry for 1.14.0 below holds the remaining fixes in detail.
+
+### Known limits
+
+- Codex with full access and `approval_policy = "never"` can still reach a B when enough hooks are
+  there. 1.13.1 does the same.
+- A granular approval policy with everything switched off still counts as a brake in CDX-D4-01,
+  although it never asks anyone. 1.13.1 does the same.
+- `[features] web_search_request`, Codex's old switch for live web search, is not read. 1.13.1 does
+  not read it either.
+- A list of names to keep is tried only against a fixed set of secret names. A pattern with another
+  beginning, such as `MYAPP_*`, counts as a filter even with `ignore_default_excludes = true`. In this one
+  case the grade can be better than it should be and better than in 1.13.1, which gave D.
 
 ## [1.14.0] - never released
 
