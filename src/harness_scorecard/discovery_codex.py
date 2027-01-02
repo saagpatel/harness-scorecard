@@ -23,6 +23,7 @@ from harness_scorecard.caveats import detect_dispatcher_caveats
 from harness_scorecard.parsing import (
     HarnessInputError,
     HookEntry,
+    codex_matcher_matches_tool,
     event_present,
     hook_on_tool,
     hook_present,
@@ -170,11 +171,15 @@ class CodexConfig:
 
     def has_hook(self, event: str, command_contains: str, matcher: str | None = None) -> bool:
         """True if a hook under ``event`` whose command matches also covers ``matcher``'s lane."""
-        return hook_present(self.hooks, event, command_contains, matcher)
+        return hook_present(
+            self.hooks, event, command_contains, matcher, codex_matcher_matches_tool
+        )
 
     def has_hook_on_tool(self, event: str, command_contains: str, tool_name: str) -> bool:
         """True if a hook under ``event`` whose command matches also covers ``tool_name``'s lane."""
-        return hook_on_tool(self.hooks, event, command_contains, tool_name)
+        return hook_on_tool(
+            self.hooks, event, command_contains, tool_name, codex_matcher_matches_tool
+        )
 
     def has_event(self, event: str) -> bool:
         """True when at least one hook is registered under ``event`` (any matcher)."""
@@ -274,7 +279,12 @@ def load_codex_harness(root: Path | str) -> CodexConfig:
     else:
         sandbox_mode = str(raw.get("sandbox_mode", SANDBOX_READ_ONLY))
     features = _as_dict(raw.get("features"))
-    hooks_disabled = features.get("codex_hooks") is False or raw.get("hooks_enabled") is False
+    # ``codex_hooks`` is a deprecated alias of ``hooks``; either one switches the hooks off.
+    hooks_disabled = (
+        features.get("hooks") is False
+        or features.get("codex_hooks") is False
+        or raw.get("hooks_enabled") is False
+    )
 
     return CodexConfig(
         root=root,

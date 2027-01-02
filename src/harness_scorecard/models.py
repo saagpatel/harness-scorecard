@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import StrEnum
 
-RUBRIC_VERSION = "1.9.2"
+RUBRIC_VERSION = "1.9.3"
 
 
 class Status(StrEnum):
