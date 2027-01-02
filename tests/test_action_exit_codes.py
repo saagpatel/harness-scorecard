@@ -50,7 +50,12 @@ class TestActionExitCodes(unittest.TestCase):
         for code, exit_code, message in (
             ("0", 0, "Harness meets the minimum grade (B)."),
             ("1", 1, "Harness graded below the required minimum grade."),
-            ("2", 1, "harness-scorecard found no harness at the configured path."),
+            (
+                "2",
+                1,
+                "harness-scorecard could not grade the configured path: no harness there, a "
+                "broken or unreadable config file, or a report that could not be written.",
+            ),
             ("", 1, "Scan step produced no exit code; harness-scorecard setup likely failed."),
         ):
             with self.subTest(code=code):

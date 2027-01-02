@@ -113,6 +113,31 @@ class TestD503SnapshotValidate(unittest.TestCase):
         self.assertEqual(get_check("HS-D5-03").run(make_config()).status, Status.FAIL)
 
 
+class TestD501Message(unittest.TestCase):
+    """The message names the guards that exist and the ones that are missing."""
+
+    def run_with(self, matcher, command="/h/protect-files.sh"):
+        config = make_config(hooks=[HookEntry("PreToolUse", matcher, command)])
+        return get_check("HS-D5-01").run(config)
+
+    def test_no_read_guard_is_claimed_when_there_is_none(self):
+        for matcher, missing in (("Bash", "Edit, Write"), ("Edit|Write", "Bash")):
+            with self.subTest(matcher=matcher):
+                result = self.run_with(matcher, "/h/protect-claude-writes.sh")
+                self.assertEqual(result.status, Status.PARTIAL)
+                self.assertNotIn("Only the read-path guard", result.message)
+                self.assertIn(f"write routes {missing}", result.message)
+                self.assertIn("read-path", result.message)
+
+    def test_each_side_is_named(self):
+        self.assertIn("read-path", self.run_with("Bash|Edit|Write").message)
+        only_read = self.run_with("Read").message
+        self.assertIn("write routes Bash, Edit, Write", only_read)
+        both = self.run_with("Read|Edit|Write").message
+        self.assertIn("write routes Bash", both)
+        self.assertNotIn("read-path guard is missing", both)
+
+
 PUSH_GUARANTEE = "# Rules\n\n## Hard-Deny\n\n- Push to `main` or `master`\n"
 TWO_GUARANTEES = (
     "# Rules\n\n## Hard-Deny\n\n"
