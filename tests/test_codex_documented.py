@@ -8,7 +8,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from harness_scorecard.claims import audit_claims
 from harness_scorecard.discovery_codex import CodexAgent, load_codex_harness
+from harness_scorecard.dispatch import select_adapter
 from harness_scorecard.models import Status
 from harness_scorecard.parsing import HookEntry
 from tests.test_checks_codex import get_check, make_codex_config
@@ -161,6 +163,52 @@ class TestHooks(unittest.TestCase):
             config = load(toml)
             self.assertFalse(any("config.toml" in caveat for caveat in config.caveats))
             self.assertIn("ungoverned", get_check("CDX-D3-01").run(config).message)
+
+
+class TestHookEvents(unittest.TestCase):
+    """hooks.md, "PermissionRequest" and "PreCompact"."""
+
+    def test_permission_request_alone_is_no_gate_for_every_call(self) -> None:
+        # "It doesn't run for commands that don't need approval."
+        ask = HookEntry("PermissionRequest", "", "approve.py")
+        self.assertEqual(status("CDX-D3-01", make_codex_config(hooks=[ask])), Status.PARTIAL)
+        both = make_codex_config(hooks=[ask, HookEntry("PreToolUse", "", "gate.py")])
+        self.assertEqual(status("CDX-D3-01", both), Status.PASS)
+
+    def test_a_hook_before_compaction_can_save_state(self) -> None:
+        for event, expected in (
+            ("SessionStart", Status.PASS),
+            ("PreCompact", Status.PASS),
+            ("PostCompact", Status.FAIL),
+        ):
+            config = make_codex_config(hooks=[HookEntry(event, "", "save.py")])
+            self.assertEqual(status("CDX-D8-02", config), expected)
+
+
+class TestInstructionFiles(unittest.TestCase):
+    """guides/agents-md.md: the first non-empty one of AGENTS.override.md and AGENTS.md is read."""
+
+    def test_the_override_is_read_first(self) -> None:
+        rule = "## Hard-Deny\n\n- Never push to `main`\n"
+        for files, present, claims in (
+            ({"AGENTS.md": "# A\n"}, True, 0),
+            ({"AGENTS.override.md": rule}, True, 1),
+            ({"AGENTS.override.md": "# A\n", "AGENTS.md": rule}, True, 0),
+            ({"AGENTS.override.md": " \n", "AGENTS.md": rule}, True, 1),
+            ({"AGENTS.md": "\n"}, False, 0),
+            ({}, False, 0),
+        ):
+            with self.subTest(files=files), tempfile.TemporaryDirectory() as tmp:
+                for name, text in {"config.toml": "", **files}.items():
+                    (Path(tmp) / name).write_text(text, encoding="utf-8")
+                config = load_codex_harness(Path(tmp))
+                self.assertEqual(status("CDX-D5-02", config) is Status.PASS, present)
+                self.assertEqual(len(audit_claims(config).findings), claims)
+
+    def test_a_folder_with_only_the_override_is_a_codex_folder(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "AGENTS.override.md").write_text("# A\n", encoding="utf-8")
+            self.assertEqual(select_adapter(Path(tmp))[0].harness_type, "codex")
 
 
 class TestHomeAsWritableRoot(unittest.TestCase):

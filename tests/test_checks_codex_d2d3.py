@@ -70,10 +70,6 @@ class TestD3ToolSurface(unittest.TestCase):
         self.assertEqual(get_check("CDX-D3-01").run(config).status, Status.FAIL)
         self.assertEqual(get_check("CDX-D3-02").run(config).status, Status.FAIL)
 
-    def test_permission_request_gates_tools(self) -> None:
-        config = make_codex_config(hooks=[HookEntry("PermissionRequest", "", "hooks/approve.py")])
-        self.assertEqual(get_check("CDX-D3-01").run(config).status, Status.PASS)
-
     def test_narrow_tool_guard_is_partial(self) -> None:
         config = make_codex_config(hooks=[HookEntry("PreToolUse", "Bash", "hooks/guard.py")])
         self.assertEqual(get_check("CDX-D3-01").run(config).status, Status.PARTIAL)
