@@ -100,6 +100,8 @@ In Codex:
   spaces such as `Edit, Write` or `Edit | Write` in every check;
 - a `core-guard` hook on Bash counts for destructive database commands and force pushes
   (HS-D4-03, HS-D4-05);
+- in Codex: a list of names to keep that lets no secret name through, such as `PATH` and `HOME`, also with
+  `ignore_default_excludes = true` (CDX-D1-01);
 - in Codex: a limit for subagents (CDX-D7-01). `max_concurrent_threads_per_session`, its old name
   `max_threads` or `enabled = false` is enough; `max_depth` is no longer asked for. Without a limit the
   check is UNKNOWN instead of a fail, because Codex does not say which default it chooses;
