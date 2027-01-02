@@ -34,7 +34,11 @@ from pathlib import Path
 from harness_scorecard.discovery import HarnessConfig, misses_home
 from harness_scorecard.discovery_codex import CodexConfig
 from harness_scorecard.guard_extract import extract_deny_blocks
-from harness_scorecard.parsing import matcher_matches_tool
+from harness_scorecard.parsing import (
+    Matches,
+    codex_matcher_matches_tool,
+    matcher_matches_tool,
+)
 
 type ClaimsConfig = HarnessConfig | CodexConfig
 
@@ -523,8 +527,12 @@ def audit_claims(config: ClaimsConfig) -> ClaimsReport:
     claims = extract_claims(_claim_sources(config))
     universe = _build_deny_universe(config)
     declarative = _declarative_backing(config)
+    matches = (
+        codex_matcher_matches_tool if isinstance(config, CodexConfig) else matcher_matches_tool
+    )
     findings = [
-        _match_claim(c, universe.pattern_index, declarative, universe.logic_sources) for c in claims
+        _match_claim(c, universe.pattern_index, declarative, universe.logic_sources, matches)
+        for c in claims
     ]
     if isinstance(config, CodexConfig) and not config.sandbox_recognized:
         findings = [
@@ -560,6 +568,7 @@ def _match_claim(
     pattern_index: list[tuple[str, str, str, str]],
     declarative_rules: list[tuple[str, str]],
     logic_sources: dict[str, str],
+    matches: Matches,
 ) -> ClaimFinding:
     if claim.claim_class is ClaimClass.STYLE:
         return ClaimFinding(claim, ClaimStatus.STYLE_RULE)
@@ -570,7 +579,7 @@ def _match_claim(
             guard
             for guard, blob, event, matcher in pattern_index
             if event in ("PreToolUse", "PermissionRequest")
-            and all(matcher_matches_tool(matcher, tool) for tool in required_tools)
+            and all(matches(matcher, tool) for tool in required_tools)
             and match_tokens(claim.tokens, blob)
         }
     )

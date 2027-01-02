@@ -1,4 +1,4 @@
-# Harness Scorecard Rubric (v1.9.2)
+# Harness Scorecard Rubric (v1.9.3)
 
 > The rubric **is** the product. It encodes real, documented red-team findings from
 > operating mature coding-agent harnesses into a set of statically-checkable signals,
@@ -92,8 +92,14 @@ UNKNOWN unless a known exposure already establishes FAIL.
 Hooks disabled by Codex's feature setting are excluded from checks, claims, and dispatcher
 introspection.
 
-Hook tool lanes use case-sensitive regex search consistently. Empty and `*` matchers
-are universal; invalid regexes match nothing. Regex search is not implicitly anchored.
+Hook matchers are read by each product's own rule, and upper and lower case matter. Empty and `*`
+match every tool, and an invalid regex matches nothing. In
+[Claude Code](https://code.claude.com/docs/en/hooks.md) a matcher of only letters, digits, `_`, `-`,
+spaces, `,` and `|` is a list of exact names, so `Edit, Write` is the same as `Edit|Write`, and
+`mcp__memory` matches no tool. Any other character makes it a regex that matches anywhere in the
+name. In [Codex](https://developers.openai.com/codex/hooks.md) every matcher is a regex, and
+`apply_patch`, `Edit` and `Write` are three names of one tool: a matcher for any of them covers
+every file edit.
 
 ### 4.2 Per-check weight
 
@@ -325,7 +331,7 @@ harness runs its own check suite (`HS-*` vs `CDX-*`) over the shared engine.
 | Human gate | `config.toml` → `approval_policy` | Discovery recognizes `untrusted`, `on-failure`, `on-request`, `never`, and `granular` for the effective-floor check (`CDX-D4-01`). The approval check (`CDX-D4-03`) gives `granular` PARTIAL without evaluating its individual settings. |
 | Trust | `config.toml` → `[projects."…"].trust_level` | Directories where approval is suppressed |
 | Env hygiene | `config.toml` → `[shell_environment_policy]` | Whether secret-named env vars reach subprocesses |
-| Active guards | `hooks.json` → lifecycle events, unless `features.codex_hooks = false` or `hooks_enabled = false` | Effective lifecycle scripts (same schema as Claude Code) |
+| Active guards | `hooks.json` → lifecycle events, unless `features.hooks = false` (or its old name `features.codex_hooks`) or `hooks_enabled = false` | Effective lifecycle scripts (same schema as Claude Code) |
 | Delegation | `config.toml` → `[agents]` (`max_threads`, `max_depth`, per-role `approval_policy`, `config_file`) | Subagent fan-out and governance |
 | Behavioral contract | `AGENTS.md` and inventoried `agents/*.toml` files | Sources of stated guarantees for the claims audit |
 | History | `config.toml` → `[history].persistence`, `notify` | Audit trail and turn signalling |
@@ -464,9 +470,14 @@ unredacted source text and paths. Scans do not send data off the machine.
 Console, JSON, HTML, SARIF, and summary scorecards include the rubric version (`RUBRIC_VERSION`).
 Adding/retiring checks, or changing which checks count
 toward the grade, bumps the version. Current
-rubric: **1.9.2**. Check IDs (`HS-Dn-nn` / `CDX-Dn-nn`) are stable and never reused.
+rubric: **1.9.3**. Check IDs (`HS-Dn-nn` / `CDX-Dn-nn`) are stable and never reused.
 
 Retired check IDs: `HS-D10-03`, `CDX-D7-03`, `CDX-D7-04`, and `CDX-D7-05` remain reserved.
+
+Rubric 1.9.3 reads hook matchers and the Codex hook switch as both products document them, without
+new checks or weights (see 4.1). Claude Code name lists with commas or spaces count, and a plain name
+counts only for exactly that tool. In Codex, `apply_patch` covers `Edit` and `Write` and the other way
+round, and `[features] hooks = false` switches the hooks off. Grades can move either way.
 
 Rubric 1.9.2 reads deny rules for a whole tool as Claude Code documents them, without new checks or
 weights. `Tool`, `Tool(*)` and a name with `*`, such as `*McpResource*`, cover every use of a tool.

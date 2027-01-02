@@ -111,7 +111,7 @@ class HarnessConfig:
     def has_hook_on_tool(self, event: str, command_contains: str, tool_name: str) -> bool:
         """True if a hook under ``event`` whose command matches also covers ``tool_name``'s lane.
 
-        The matcher is required to cover the given tool's lane (regex match), so a sentinel
+        The matcher is required to cover the given tool's lane, so a sentinel
         registered on the wrong lane is not credited.
         """
         return hook_on_tool(self.hooks, event, command_contains, tool_name)
