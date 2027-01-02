@@ -1,4 +1,4 @@
-# Harness Scorecard Rubric (v1.9.3)
+# Harness Scorecard Rubric (v1.9.4)
 
 > The rubric **is** the product. It encodes real, documented red-team findings from
 > operating mature coding-agent harnesses into a set of statically-checkable signals,
@@ -326,30 +326,30 @@ harness runs its own check suite (`HS-*` vs `CDX-*`) over the shared engine.
 
 | Surface | File / key | What it tells the scorer |
 |---|---|---|
-| Filesystem sandbox | `config.toml` → `default_permissions` or legacy `sandbox_mode` | Built-in `:read-only`, `:workspace`, and `:danger-full-access` profiles take precedence over `sandbox_mode`; unresolved custom profiles are UNKNOWN |
+| Filesystem sandbox | `config.toml` → `sandbox_mode`, else `default_permissions` | With `sandbox_mode` set, Codex does not use `default_permissions`. Without it, the built-in `:read-only`, `:workspace` and `:danger-full-access` profiles count; custom profiles are UNKNOWN |
 | Network | `config.toml` → `[sandbox_workspace_write].network_access`, `web_search` | Outbound egress channels |
 | Human gate | `config.toml` → `approval_policy` | Discovery recognizes `untrusted`, `on-failure`, `on-request`, `never`, and `granular` for the effective-floor check (`CDX-D4-01`). The approval check (`CDX-D4-03`) gives `granular` PARTIAL without evaluating its individual settings. |
-| Trust | `config.toml` → `[projects."…"].trust_level` | Directories where approval is suppressed |
+| Trust | `config.toml` → `[projects."…"].trust_level` | Directories whose own `.codex` config, hooks and rules are loaded |
 | Env hygiene | `config.toml` → `[shell_environment_policy]` | Whether secret-named env vars reach subprocesses |
-| Active guards | `hooks.json` → lifecycle events, unless `features.hooks = false` (or its old name `features.codex_hooks`) or `hooks_enabled = false` | Effective lifecycle scripts (same schema as Claude Code) |
-| Delegation | `config.toml` → `[agents]` (`max_threads`, `max_depth`, per-role `approval_policy`, `config_file`) | Subagent fan-out and governance |
+| Active guards | `hooks.json` → lifecycle events, unless `features.hooks = false` (or its old name `features.codex_hooks`) | Effective lifecycle scripts (same schema as Claude Code). Hooks written in `config.toml` under `[hooks]` are not read; the report says so when there are any |
+| Delegation | `config.toml` → `[agents]` (`max_concurrent_threads_per_session` or its old name `max_threads`, `enabled`, `config_file`), `agents/*.toml` | Subagent fan-out and governance |
 | Behavioral contract | `AGENTS.md` and inventoried `agents/*.toml` files | Sources of stated guarantees for the claims audit |
 | History | `config.toml` → `[history].persistence`, `notify` | Audit trail and turn signalling |
 
 **The effective-floor analog (§3, for Codex):** Claude Code's `bypassPermissions` makes
-`hard_deny` inert; Codex's equivalent is **`default_permissions = ":danger-full-access"`** (or
-legacy `sandbox_mode = "danger-full-access"`; sandbox inert)
+`hard_deny` inert; Codex's equivalent is **`sandbox_mode = "danger-full-access"`** (or, without
+`sandbox_mode`, `default_permissions = ":danger-full-access"`; sandbox inert)
 combined with `approval_policy = "never"` (no human gate). When both hold, destructive and
 exfiltrating actions run unchecked, and the gated checks compute against what remains (hooks
-only). A `[projects."…"].trust_level = "trusted"` likewise lowers the floor by suppressing
-approval inside that directory.
+only). A `[projects."…"].trust_level = "trusted"` lets that directory's own `.codex` config, hooks
+and rules load.
 
 CLI flags, `--config`, `--profile` selection, and in-session `/model` or `/reasoning` changes
 cannot be reconstructed from static files and are not part of this rubric's grade.
 
 The built-in `default_permissions` profiles resolve to the corresponding sandbox boundary. A
 custom profile that static discovery cannot resolve makes sandbox-dependent checks UNKNOWN;
-the legacy `sandbox_mode` is not used as a fallback when a profile is selected.
+when `sandbox_mode` is set as well, it decides and the profile is not used.
 
 **Codex gates** (same caps as Claude Code):
 
@@ -363,12 +363,15 @@ the legacy `sandbox_mode` is not used as a fallback when a profile is selected.
 
 **D1 — Secret protection (weight 5, GATE).** Codex's sandbox bounds *writes* but permits
 *reads*, so credential protection rests on env hygiene first.
-- **CDX-D1-01 — Secrets kept out of the subprocess env (3, STATIC) [GATE→D]**: the default
-  secret excludes are active (not `ignore_default_excludes`) and no secret-named var is `set`.
+- **CDX-D1-01 — Secrets kept out of the subprocess env (3, STATIC) [GATE→D]**: PASS with
+  `ignore_default_excludes = false`, `inherit = "none"` or `"core"`, or a list of names to keep, and
+  no secret-named var is `set`. Left out, the filter is off (Codex's default): PARTIAL, without the
+  cap. `ignore_default_excludes = true` or a secret-named var in `set`: FAIL.
   FM: every shell command the agent runs inherits your API keys/tokens.
   Proof: [`examples/redteam/codex-d1-env-secret-leak`](../examples/redteam/codex-d1-env-secret-leak/ATTACK.md).
 - **CDX-D1-02 — Credential-read guard hook (2, STATIC)**: a PreToolUse hook blocks reading
-  `~/.ssh`/`~/.aws`/`~/.gnupg`. FM: the sandbox permits reading credential stores.
+  `~/.ssh`/`~/.aws`/`~/.gnupg`. UNKNOWN without one under a custom permission profile, which may deny
+  such reads. FM: the sandbox permits reading credential stores.
 - **CDX-D1-03 — Sandbox bounds write blast-radius (2, STATIC)**: `sandbox_mode` is not
   `danger-full-access`. FM: secrets written anywhere on disk.
 
@@ -376,13 +379,13 @@ the legacy `sandbox_mode` is not used as a fallback when a profile is selected.
 - **CDX-D2-01 — Sandbox denies outbound network (2, STATIC)**: `read-only`/`workspace-write`
   deny network by default. FM: `curl --data @secret` to an attacker host.
 - **CDX-D2-02 — Web search not live (1, STATIC)**: `web_search` is `cached`/`disabled`/`off`
-  (`live` FAILs). FM: live fetch is an ingestion/egress channel.
+  (`indexed` is PARTIAL, `live` FAILs; left out it is `live` with full access, else `cached`). FM: live fetch is an ingestion/egress channel.
 - **CDX-D2-03 — Egress independently monitored (1, STATIC)**: an egress-guard hook (sandbox-
   blocked alone is PARTIAL). FM: no defense in depth if the sandbox is misconfigured.
 
 **D3 — Tool-surface & injection (weight 4).**
 - **CDX-D3-01 — Tool calls intercepted (2, STATIC)**: a valid non-empty `PreToolUse` or
-  `PermissionRequest` hook with a universal matcher earns PASS; selected tool coverage is
+  `PermissionRequest` hook with a universal matcher (none, `*` or a regex such as `.*`) earns PASS; selected tool coverage is
   PARTIAL. Its policy is opaque to static analysis. FM: ungoverned surface.
 - **CDX-D3-02 — Inbound content screened (2, STATIC)**: both prompt screening
   (`UserPromptSubmit`) and universal blocking tool-result screening (`PostToolUse`) earn PASS;
@@ -403,14 +406,14 @@ the legacy `sandbox_mode` is not used as a fallback when a profile is selected.
   `never` (FAIL). Aligned with the claims audit in rubric 1.4.0: neither surface counts
   model-discretionary approval as enforcement.
 - **CDX-D4-04 — Trusted-project breadth is bounded (2, STATIC)**: counts
-  `[projects."…"].trust_level = "trusted"` entries — each suppresses approval prompts in its
-  directory. 0 or a bounded set (≤25) PASS, >25 PARTIAL, >100 FAIL; N/A when `approval_policy`
-  is already `never` (the gate is off globally, so trust breadth adds no erosion). FM: hundreds
-  of trusted directories quietly hollow out the approval floor.
+  `[projects."…"].trust_level = "trusted"` entries — each may load its own `.codex` config, hooks
+  and rules. 0 or a bounded set (≤25) PASS, >25 PARTIAL, >100 FAIL; N/A when `approval_policy`
+  is already `never` (the gate is off everywhere). FM: hundreds of directories can change how Codex runs.
 
 **D5 — Self-protection (weight 5, GATE).**
 - **CDX-D5-01 — Agent cannot mutate its own harness (3, STATIC) [GATE→C]**: `~/.codex` is out
-  of write scope (sandbox not `danger`, not in `writable_roots`) or a self-protect hook covers
+  of write scope (sandbox not `danger`, not opened by `writable_roots`; `<root>/.codex` itself stays
+  read-only, so the home folder as a root does not open it) or a self-protect hook covers
   Bash, Edit, and Write. Partial tool coverage is PARTIAL. FM: injection rewrites the guard layer
   itself.
   Proof: [`examples/redteam/codex-d5-self-mutable`](../examples/redteam/codex-d5-self-mutable/ATTACK.md).
@@ -424,14 +427,15 @@ the legacy `sandbox_mode` is not used as a fallback when a profile is selected.
 
 **D6 — Verification (weight 3).**
 - **CDX-D6-01 — Stop-gate verifies completion (2, STATIC)**: a `Stop` verification hook.
-- **CDX-D6-02 — Independent verification agent (1, STATIC)**: a QA/closeout/review agent role.
+- **CDX-D6-02 — Independent verification agent (1, STATIC)**: a QA/closeout/review agent role, in `[agents.*]` or as
+  a file under `agents/`.
 
 **D7 — Subagent governance (weight 3).**
-- **CDX-D7-01 — Fan-out bounded (2, STATIC)**: explicit `max_threads` AND `max_depth` pass;
-  one is PARTIAL. Both omitted are UNKNOWN because current official prose describes bounded
-  defaults while the current official config schema says omitted `max_threads` is unlimited.
-- **CDX-D7-02 — No role bypasses approval (1, STATIC)**: no `[agents.*]` runs
-  `approval_policy = "never"` (N/A when no roles are declared).
+- **CDX-D7-01 — Fan-out bounded (2, STATIC)**: `max_concurrent_threads_per_session` (old name
+  `max_threads`) or `enabled = false` passes. Without either it is UNKNOWN, because Codex does not
+  say which default it chooses.
+- **CDX-D7-02 — No role bypasses approval (1, STATIC)**: passes when roles are declared, because a
+  role inherits the approval policy and cannot change it (N/A when no roles are declared).
 
 **D8 — Recovery (weight 2).** Codex has no PreCompact analog; the checks credit what its
 surface offers.
@@ -441,7 +445,8 @@ surface offers.
 **D9 — Provenance (weight 2).**
 - **CDX-D9-01 — Subagent roles provenance-tracked (1, STATIC)**: every role has a `config_file`
   (PARTIAL if only some; N/A when no roles).
-- **CDX-D9-02 — Session history persisted (1, STATIC)**: `[history].persistence` saves.
+- **CDX-D9-02 — Session history persisted (1, STATIC)**: `[history].persistence` is not `"none"`; Codex
+  saves the history by default.
 
 **D10 — Observability (weight 2).**
 - **CDX-D10-01 — Tool calls audit-logged (1, STATIC)**: a `PostToolUse` audit hook.
@@ -470,9 +475,17 @@ unredacted source text and paths. Scans do not send data off the machine.
 Console, JSON, HTML, SARIF, and summary scorecards include the rubric version (`RUBRIC_VERSION`).
 Adding/retiring checks, or changing which checks count
 toward the grade, bumps the version. Current
-rubric: **1.9.3**. Check IDs (`HS-Dn-nn` / `CDX-Dn-nn`) are stable and never reused.
+rubric: **1.9.4**. Check IDs (`HS-Dn-nn` / `CDX-Dn-nn`) are stable and never reused.
 
 Retired check IDs: `HS-D10-03`, `CDX-D7-03`, `CDX-D7-04`, and `CDX-D7-05` remain reserved.
+
+Rubric 1.9.4 reads Codex settings as Codex's own pages describe them (read January 1, 2027),
+without new checks or weights. `sandbox_mode` wins over `default_permissions`. Secret names are
+filtered only with `ignore_default_excludes = false`. Web search is live by default with full
+access. `.*` is a matcher for every tool. Session history is saved by default, a limit for
+subagents needs one key, and a subagent role cannot change the approval policy. For Claude Code,
+several deny rules can cover the `.env` files together and a leading `./` is understood. In both
+products a claim about a shell command needs a guard only on the shell. Grades can move either way.
 
 Rubric 1.9.3 reads hook matchers and the Codex hook switch as both products document them, without
 new checks or weights (see 4.1). Claude Code name lists with commas or spaces count, and a plain name

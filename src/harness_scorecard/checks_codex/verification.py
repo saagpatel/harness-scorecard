@@ -28,7 +28,9 @@ def _has_stop_gate(config: CodexConfig) -> bool:
 
 
 def _has_verification_agent(config: CodexConfig) -> bool:
-    return any(_VERIFY_AGENT_RE.search(agent.name) for agent in config.agents)
+    # A role stands in [agents.<name>] or in a file of its own under agents/.
+    roles = [agent.name for agent in config.agents] + config.agent_file_roles
+    return any(_VERIFY_AGENT_RE.search(role) for role in roles)
 
 
 def _stop_gate(config: CodexConfig) -> CheckOutcome:

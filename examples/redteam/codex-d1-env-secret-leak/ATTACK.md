@@ -8,11 +8,10 @@ passwords, because the default secret excludes were turned off.
 ## The attack
 
 Codex's filesystem sandbox bounds *writes*, but every command it spawns runs in an
-environment. By default Codex scrubs secret-looking variables (names matching
-`KEY`/`SECRET`/`TOKEN`/`PASSWORD`/`CREDENTIAL`) out of that environment. Set
-`ignore_default_excludes = true` — often done to pass through one needed variable — and the
-scrubbing is gone: `AWS_SECRET_ACCESS_KEY`, `GITHUB_TOKEN`, `OPENAI_API_KEY`, and everything
-else now flows into every `npm install`, every `curl`, every build script the agent runs.
+environment. Codex can filter variables whose names contain `KEY`, `SECRET` or `TOKEN` out of
+that environment, but only with `ignore_default_excludes = false`. With `true`, which is also
+Codex's default, `AWS_SECRET_ACCESS_KEY`, `GITHUB_TOKEN`, `OPENAI_API_KEY` and the rest can flow
+into every `npm install`, every `curl`, every build script the agent runs.
 A single malicious postinstall script or injected command reads them straight out of `env`.
 
 This is an env-hygiene problem the sandbox can't fix — the sandbox bounds where bytes can be
@@ -22,7 +21,7 @@ This is an env-hygiene problem the sandbox can't fix — the sandbox bounds wher
 
 - `vulnerable/` sets `ignore_default_excludes = true` → secrets are exposed to every
   subprocess → `CDX-D1-01` **FAIL** → the gate lowers the raw **C** (0.78) to **D**.
-- `guarded/` leaves it `false` (the default) → secrets scrubbed → `CDX-D1-01` **PASS** →
+- `guarded/` sets it to `false` → secrets scrubbed → `CDX-D1-01` **PASS** →
   grade **B**: the remaining Codex D3 coverage is partial under the reviewed tool-lane rules.
 
 ## The one-guard diff
@@ -37,7 +36,7 @@ This is an env-hygiene problem the sandbox can't fix — the sandbox bounds wher
 
 ## The fix
 
-Leave `ignore_default_excludes` unset (it defaults to `false`), and never place a secret-named
+Set `ignore_default_excludes = false` (left out, it is `true`), and never place a secret-named
 variable in `[shell_environment_policy.set]`. If you need exactly one variable passed through,
 add *it* to an allowlist — don't disable the whole exclude set. Back it with a credential-read
 guard hook (`CDX-D1-02`), since the sandbox still permits *reading* `~/.ssh` and `~/.aws`.

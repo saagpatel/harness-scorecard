@@ -67,6 +67,32 @@ class TestSandboxPrecedence(unittest.TestCase):
         )
 
 
+class TestSecretEnvironment(unittest.TestCase):
+    """config-advanced.md: secret names are filtered only with `ignore_default_excludes = false`."""
+
+    def test_what_reaches_a_command(self) -> None:
+        table = "[shell_environment_policy]\n"
+        for toml, expected in (
+            ("", Status.PARTIAL),
+            (table + 'inherit = "all"\n', Status.PARTIAL),
+            (table + "ignore_default_excludes = false\n", Status.PASS),
+            (table + "ignore_default_excludes = true\n", Status.FAIL),
+            (table + 'inherit = "none"\n', Status.PASS),
+            (table + 'inherit = "core"\n', Status.PASS),
+            (table + 'include_only = ["PATH", "HOME"]\n', Status.PASS),
+            (table + 'include_only = ["*"]\n', Status.PARTIAL),
+            (table + 'include_only = ["PATH", "*_TOKEN"]\n', Status.PARTIAL),
+            (table + '[shell_environment_policy.filters]\n"PATH" = "include"\n', Status.PASS),
+            (table + '[shell_environment_policy.filters]\n"AWS_*" = "exclude"\n', Status.PARTIAL),
+            (table + 'inherit = "none"\nset = { API_KEY = "x" }\n', Status.FAIL),
+        ):
+            with self.subTest(toml=toml):
+                self.assertEqual(status("CDX-D1-01", load(toml)), expected)
+
+    def test_the_default_does_not_cap_the_grade(self) -> None:
+        self.assertIn("default", get_check("CDX-D1-01").run(load("")).message)
+
+
 class TestWebSearch(unittest.TestCase):
     """config-reference.md: default `cached`, but `live` with a full access sandbox."""
 

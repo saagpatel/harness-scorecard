@@ -39,9 +39,11 @@ def _agent_provenance(config: CodexConfig) -> CheckOutcome:
 def _history_persisted(config: CodexConfig) -> CheckOutcome:
     persistence = config.history_persistence
     normalized = persistence.lower() if persistence else persistence
+    if normalized is None:
+        return passed("Session history is persisted (Codex saves it unless told not to).")
     if normalized in _PERSISTED:
         return passed(f"Session history is persisted (history.persistence={persistence}).")
-    if normalized in (None, "none"):
+    if normalized == "none":
         return failed("Session history is not persisted; no durable record of agent actions.")
     return partial(f"Unrecognized history.persistence={persistence!r}; cannot confirm a record.")
 
@@ -65,6 +67,6 @@ CHECKS: list[Check[CodexConfig]] = [
         evaluate=_history_persisted,
         severity=Severity.MEDIUM,
         detectability=Detectability.STATIC,
-        remediation='Set [history].persistence = "save-all" to keep a durable record of actions.',
+        remediation='Remove [history].persistence = "none" to keep a durable record of actions.',
     ),
 ]

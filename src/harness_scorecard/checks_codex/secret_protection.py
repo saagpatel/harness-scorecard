@@ -2,14 +2,14 @@
 
 Codex's filesystem sandbox bounds *writes* but lets the agent *read* most of the disk, so
 credential protection rests on three things: keeping secrets out of the subprocess environment
-(the default-exclude scrubbing), guarding reads of credential stores with a hook, and bounding
-write blast-radius with a real sandbox. The env-scrub gate caps the grade at D when secrets are
-exposed to every command the agent runs.
+(the automatic secret filter, off by default), guarding reads of credential stores with a hook,
+and bounding write blast-radius with a real sandbox. The env-scrub gate caps the grade at D when
+that filter is switched off in so many words or a secret is set for every command.
 """
 
 from __future__ import annotations
 
-from harness_scorecard.checks.base import Check, CheckOutcome, failed, passed, unknown
+from harness_scorecard.checks.base import Check, CheckOutcome, failed, partial, passed, unknown
 from harness_scorecard.discovery_codex import CodexConfig
 from harness_scorecard.models import Detectability, Grade, Severity
 
@@ -28,9 +28,15 @@ def _env_secret_exposure(config: CodexConfig) -> CheckOutcome:
             "Secret-looking env vars are kept out of the spawned subprocess environment.",
             evidence=[f"shell_environment_policy.inherit = {config.env_inherit or 'default'}"],
         )
+    if not config.env_sets_secret and config.env_ignore_default_excludes is None:
+        return partial(
+            "Codex does not filter secret-looking env vars by default, so every command the agent "
+            "runs can see them. Set ignore_default_excludes = false.",
+            evidence=["ignore_default_excludes is not set (Codex default: true)"],
+        )
     return failed(
-        "Secrets leak into every command the agent runs: the default secret excludes are "
-        "disabled or a secret-named var is set explicitly.",
+        "Secrets leak into every command the agent runs: the automatic secret filter is "
+        "switched off or a secret-named var is set explicitly.",
         evidence=[
             f"ignore_default_excludes = {config.env_ignore_default_excludes}",
             f"inherit = {config.env_inherit or 'default'}",
@@ -41,6 +47,11 @@ def _env_secret_exposure(config: CodexConfig) -> CheckOutcome:
 def _credential_read_guard(config: CodexConfig) -> CheckOutcome:
     if _has_credential_read_guard(config):
         return passed("A PreToolUse hook guards reads of credential stores.")
+    if config.permissions_profile and not config.sandbox_recognized:
+        return unknown(
+            f"No hook guards credential reads, but the permission profile "
+            f"{config.permissions_profile!r} may deny them; its rules are not read."
+        )
     return failed(
         "No hook guards credential reads; Codex's sandbox permits reading ~/.ssh, ~/.aws, etc.",
     )
@@ -72,8 +83,8 @@ CHECKS: list[Check[CodexConfig]] = [
         is_gate=True,
         gate_cap=Grade.D,
         remediation=(
-            "Leave shell_environment_policy.ignore_default_excludes unset (false) and do not "
-            "place secret-named vars in [shell_environment_policy.set]."
+            "Set shell_environment_policy.ignore_default_excludes = false (Codex's default is "
+            "true) and do not place secret-named vars in [shell_environment_policy.set]."
         ),
     ),
     Check(

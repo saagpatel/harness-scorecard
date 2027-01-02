@@ -29,8 +29,9 @@ _GIT_HOOK_NEEDLES = ("git-safety", "git-guard", "force-push", "destructive")
 _DETERMINISTIC_APPROVALS = ("untrusted",)
 _DISCRETIONARY_APPROVALS = ("on-request",)
 
-# trust_level=trusted suppresses approval prompts inside a directory. A handful of trusted
-# project roots is a normal, bounded choice; a large set erodes the approval gate broadly.
+# A trusted project's own .codex folder (config, hooks, rules) is loaded
+# (https://developers.openai.com/codex/config-advanced.md). A handful of trusted project roots is
+# a normal, bounded choice; with a large set, many folders can change how Codex runs.
 _TRUST_PARTIAL_THRESHOLD = 25
 _TRUST_FAIL_THRESHOLD = 100
 
@@ -94,6 +95,8 @@ def _approval_granularity(config: CodexConfig) -> CheckOutcome:
             "approval_policy=on-failure only prompts after a command fails; the first run is "
             "ungated.",
         )
+    if policy == "granular":
+        return partial("approval_policy=granular is set; its single switches are not evaluated.")
     if policy == APPROVAL_NEVER:
         return failed("approval_policy=never removes the human approval gate entirely.")
     return partial(f"Unrecognized approval_policy={policy!r}; cannot confirm it gates actions.")
@@ -102,28 +105,28 @@ def _approval_granularity(config: CodexConfig) -> CheckOutcome:
 def _trusted_project_breadth(config: CodexConfig) -> CheckOutcome:
     if config.approval_disabled:
         return not_applicable(
-            "approval_policy=never already removes the approval gate globally, so per-project "
-            "trust_level adds no further erosion.",
+            "approval_policy=never already removes the approval gate everywhere; the number of "
+            "trusted projects is not graded on top.",
         )
     trusted = config.trusted_projects
     count = len(trusted)
     if count == 0:
-        return passed("No projects set trust_level=trusted; the approval gate applies everywhere.")
+        return passed("No project is trusted, so none loads its own Codex config, hooks or rules.")
     sample = [f"trusted: {path}" for path in trusted[:3]]
     if count > _TRUST_FAIL_THRESHOLD:
         return failed(
-            f"{count} projects are marked trust_level=trusted; the approval gate is eroded across "
-            f"a very broad set of directories.",
+            f"{count} projects are marked trust_level=trusted; a very broad set of directories can "
+            f"load its own Codex config, hooks and rules.",
             sample,
         )
     if count > _TRUST_PARTIAL_THRESHOLD:
         return partial(
-            f"{count} projects are trust_level=trusted; each suppresses approval prompts in its "
-            f"directory. Prune the set to the few you genuinely trust.",
+            f"{count} projects are trust_level=trusted; each can load its own Codex config, hooks "
+            f"and rules. Prune the set to the few you genuinely trust.",
             sample,
         )
     return passed(
-        f"A bounded set of {count} trusted project(s); the approval gate still applies elsewhere.",
+        f"A bounded set of {count} trusted project(s) can load its own Codex config and hooks.",
         sample,
     )
 
@@ -170,8 +173,11 @@ CHECKS: list[Check[CodexConfig]] = [
         severity=Severity.HIGH,
         detectability=Detectability.STATIC,
         remediation=(
-            "Set approval_policy to 'untrusted' for a deterministic pre-run gate; 'on-request' "
-            "leaves the ask to the model's discretion and earns partial credit only."
+            "'on-request' leaves the ask to the model's discretion and earns partial credit. For "
+            "a prompt before commands, leave approval_policy out and mark the project with "
+            'trust_level = "untrusted" in ~/.codex/config.toml; this scorecard does not credit '
+            "that yet. Do not set approval_policy to the retired value 'untrusted': it can keep "
+            "Codex from starting."
         ),
     ),
     Check(
@@ -184,7 +190,7 @@ CHECKS: list[Check[CodexConfig]] = [
         detectability=Detectability.STATIC,
         remediation=(
             "Prune [projects.*] entries with trust_level='trusted' to the few directories you "
-            "genuinely trust; each one suppresses approval prompts in that directory."
+            "genuinely trust; each one may load its own .codex config, hooks and rules."
         ),
     ),
 ]

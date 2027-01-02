@@ -7,7 +7,6 @@ from pathlib import Path
 
 from harness_scorecard.checks import ALL_CHECKS
 from harness_scorecard.checks.base import effective_block
-from harness_scorecard.checks_codex import CODEX_CHECKS
 from harness_scorecard.claims import ClaimStatus, audit_claims
 from harness_scorecard.cli import main
 from harness_scorecard.discovery import load_harness

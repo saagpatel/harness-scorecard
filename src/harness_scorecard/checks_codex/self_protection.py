@@ -36,8 +36,10 @@ _SELF_PROTECT_NEEDLES = (
 def _codex_home_writable(config: CodexConfig) -> bool:
     """True if a writable_root exposes the codex home (or an ancestor of it) to writes.
 
-    Roots are tilde-expanded first so ``writable_roots = ["~"]`` (home, which contains
-    ``~/.codex``) and ``["/"]`` are caught rather than slipping past a raw substring test.
+    Roots are tilde-expanded first. ``<writable_root>/.codex`` itself stays read-only, so
+    ``writable_roots = ["~"]`` does not open ``~/.codex``, while ``["/"]`` does
+    (https://developers.openai.com/codex/agent-approvals-security.md, "Protected paths in
+    writable roots").
     """
     codex_home = config.root.expanduser()
     for raw in config.writable_roots:
@@ -47,6 +49,8 @@ def _codex_home_writable(config: CodexConfig) -> bool:
             continue
         if ".codex" in writable.parts:
             return True
+        if codex_home == writable / ".codex":
+            continue
         if codex_home == writable or codex_home.is_relative_to(writable):
             return True
     return False

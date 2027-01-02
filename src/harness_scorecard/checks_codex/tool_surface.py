@@ -10,6 +10,7 @@ from __future__ import annotations
 from harness_scorecard.checks.base import Check, CheckOutcome, failed, partial, passed
 from harness_scorecard.discovery_codex import CodexConfig
 from harness_scorecard.models import Detectability, Severity
+from harness_scorecard.parsing import codex_matcher_is_universal
 
 # Compound/specific terms only ("content-sentinel" not bare "sentinel", "injection" not "inject");
 # "redact" is intentionally a D1 credential needle, not an injection-screening one.
@@ -24,7 +25,7 @@ def _has_screening(config: CodexConfig, events: tuple[str, ...]) -> bool:
         return any(
             hook.event == "PostToolUse"
             and not hook.async_hook
-            and hook.matcher.strip() in ("", "*")
+            and codex_matcher_is_universal(hook.matcher)
             and any(needle in hook.command for needle in _SANITIZE_NEEDLES)
             for hook in config.hooks
         )
@@ -45,7 +46,7 @@ def _tool_call_gating(config: CodexConfig) -> CheckOutcome:
         and not hook.async_hook
         and hook.command.strip()
     ]
-    universal = [hook for hook in hooks if hook.matcher.strip() in ("", "*")]
+    universal = [hook for hook in hooks if codex_matcher_is_universal(hook.matcher)]
     if universal:
         # A registered hook on these lanes intercepts every matching tool call before it runs;
         # whether its policy blocks is its own (statically opaque) logic.
@@ -54,6 +55,11 @@ def _tool_call_gating(config: CodexConfig) -> CheckOutcome:
         return partial(
             "Tool-call hooks cover only selected tools; universal coverage is not established.",
             evidence=[f"matcher: {hook.matcher or '(empty)'}" for hook in hooks],
+        )
+    if config.has_unread_hooks:
+        return failed(
+            "No PreToolUse or PermissionRequest hook in hooks.json intercepts tool calls. "
+            "config.toml holds hooks as well, and this scorecard does not read them.",
         )
     return failed(
         "No PreToolUse or PermissionRequest hook intercepts tool calls; the agent's tool surface "

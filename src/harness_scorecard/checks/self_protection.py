@@ -42,25 +42,20 @@ def _check_config_write_protected(config: HarnessConfig) -> CheckOutcome:
     has_write = _has_write_protection(config)
     has_read = _has_read_protection(config)
     if has_write and has_read:
-        return passed(
-            "Harness config is protected on both the write and read paths.",
-            evidence=["write-path guard present", "read-path guard present"],
-        )
-    if has_write and has_read:
         coverage = ", ".join(sorted(_write_coverage(config)))
         return passed(
             "Harness config is protected on both the write and read paths.",
             evidence=[f"write routes covered: {coverage}", "read-path guard present"],
         )
-    if has_write or has_read or _write_coverage(config):
-        covered = "write-path" if has_write else "read-path"
-        missing = "read-path" if has_write else "write-path"
-        if _write_coverage(config) and not has_write:
-            missing_tools = sorted({"Bash", "Edit", "Write"} - _write_coverage(config))
-            missing = "write routes " + ", ".join(missing_tools)
+    covered = _write_coverage(config)
+    if covered or has_read:
+        open_routes = sorted({"Bash", "Edit", "Write"} - covered)
+        missing = [f"write routes {', '.join(open_routes)}"] if open_routes else []
+        if not has_read:
+            missing.append("read-path")
         return partial(
-            f"Only the {covered} guard protects the harness config; {missing} is unguarded.",
-            evidence=[f"{missing} guard missing (parity gap)"],
+            "The harness config is guarded only in part; unguarded: " + "; ".join(missing) + ".",
+            evidence=[f"{gap} guard missing (parity gap)" for gap in missing],
         )
     return failed(
         "The harness config surface (hooks/settings/agents/skills) is unprotected.",
