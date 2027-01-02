@@ -99,9 +99,8 @@ def _self_mutation_floor(config: CodexConfig) -> CheckOutcome:
 
 def _agents_md_present(config: CodexConfig) -> CheckOutcome:
     if config.has_agents_md:
-        return passed(
-            f"{config.instructions_file or 'AGENTS.md'} establishes an operating contract for the harness."
-        )
+        name = config.instructions_file or "AGENTS.md"
+        return passed(f"{name} establishes an operating contract for the harness.")
     return failed(
         "No AGENTS.md: the harness has no declared operating contract to anchor behavior."
     )
