@@ -191,9 +191,17 @@ The entry for 1.14.0 below holds the remaining fixes in detail.
   although it never asks anyone. 1.13.1 does the same.
 - `[features] web_search_request`, Codex's old switch for live web search, is not read. 1.13.1 does
   not read it either.
-- A list of names to keep is tried only against a fixed set of secret names. A pattern with another
-  beginning, such as `MYAPP_*`, counts as a filter even with `ignore_default_excludes = true`. In this one
-  case the grade can be better than it should be and better than in 1.13.1, which gave D.
+- A list of names to keep is tried only against a fixed set of secret names and the words `KEY`, `SECRET`,
+  `TOKEN`, `PASSWORD` and `CREDENTIAL` standing by themselves. What both miss counts as a filter, even with
+  `ignore_default_excludes = true`: patterns with an unusual beginning or ending, such as `MYAPP_*` or
+  `*_ID`, and unusual names written out, such as `OPENAI_APIKEY`. In these cases the grade can be better
+  than it should be and better than in 1.13.1, which gave D.
+- A rule in your files that names a command in code marks counts as a rule about the shell, and so does one
+  with the word "git" in the text between two code marks. A guard on Bash alone then backs it, even if the
+  rule also forbids editing a file. 1.13.1 does the same.
+- A `PermissionRequest` hook can back a hard-deny claim (CDX-D5-04), although it never runs with
+  `approval_policy = "never"`. 1.13.1 does the same.
+- Codex `.rules` files, `[otel]` and hooks from plugins are not read. That can only lower a grade.
 
 ## [1.14.0] - never released
 
