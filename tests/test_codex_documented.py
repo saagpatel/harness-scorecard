@@ -4,6 +4,7 @@ Pages: https://developers.openai.com/codex/ permissions.md, config-reference.md,
 config-advanced.md, hooks.md, subagents.md and agent-approvals-security.md.
 """
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -90,6 +91,71 @@ class TestSecretEnvironment(unittest.TestCase):
         ):
             with self.subTest(toml=toml):
                 self.assertEqual(status("CDX-D1-01", load(toml)), expected)
+
+    def test_a_keep_list_counts_only_when_it_keeps_secrets_out(self) -> None:
+        def as_filters(patterns: list[str]) -> str:
+            lines = "".join(f'"{p}" = "include"\n' for p in patterns)
+            return f"[shell_environment_policy.filters]\n{lines}"
+
+        def as_list(patterns: list[str]) -> str:
+            return f"include_only = {json.dumps(patterns)}\n"
+
+        for patterns, keeps_out in (
+            (["PATH", "HOME"], True),
+            (["path", "Home", "LANG", "LC_*", "TERM", "TMPDIR", "AWS_REGION"], True),
+            (["*"], False),
+            (["*_*"], False),
+            (["?*"], False),
+            (["AWS_*"], False),
+            (["aws_*"], False),
+            (["PATH", "HOME", "OPENAI_API_*"], False),
+            (["GITHUB_*"], False),
+            (["DATABASE_*"], False),
+            (["*PASS*"], False),
+            (["A??_*"], False),
+            (["MY_OWN_TOKEN"], False),
+            (["pgpassword"], False),
+            (["PATH", "[A-Z]*"], False),  # only `*` and `?` are documented
+            (["PATH", ""], False),
+        ):
+            for switch, otherwise in (
+                ("", Status.PARTIAL),
+                ("ignore_default_excludes = true\n", Status.FAIL),
+            ):
+                for form in (as_list, as_filters):
+                    with self.subTest(patterns=patterns, switch=switch, form=form.__name__):
+                        config = load("[shell_environment_policy]\n" + switch + form(patterns))
+                        expected = Status.PASS if keeps_out else otherwise
+                        self.assertEqual(status("CDX-D1-01", config), expected)
+
+    def test_a_keep_list_that_cannot_be_read_does_not_count(self) -> None:
+        for lines in (
+            'include_only = "PATH"\n',
+            'include_only = ["PATH", 5]\n',
+            "include_only = []\n",
+            '[shell_environment_policy.filters]\n"PATH" = "include"\n"AWS_*" = "keep"\n',
+            # Codex refuses both forms in one file.
+            'include_only = ["PATH"]\n[shell_environment_policy.filters]\n"HOME" = "include"\n',
+        ):
+            with self.subTest(lines=lines):
+                config = load(
+                    "[shell_environment_policy]\nignore_default_excludes = true\n" + lines
+                )
+                self.assertEqual(status("CDX-D1-01", config), Status.FAIL)
+
+    def test_the_message_says_only_what_holds(self) -> None:
+        exclude = '[shell_environment_policy]\nexclude = ["*KEY*", "*SECRET*", "*TOKEN*"]\n'
+        for toml in (exclude, exclude + "ignore_default_excludes = true\n"):
+            message = get_check("CDX-D1-01").run(load(toml)).message
+            self.assertNotIn("every command", message)
+            self.assertIn("excludes are not evaluated", message)
+        message = (
+            get_check("CDX-D1-01")
+            .run(load('[shell_environment_policy]\nset = { API_KEY = "x" }\n'))
+            .message
+        )
+        self.assertIn("set", message)
+        self.assertNotIn("switched off", message)
 
     def test_the_default_does_not_cap_the_grade(self) -> None:
         self.assertIn("default", get_check("CDX-D1-01").run(load("")).message)

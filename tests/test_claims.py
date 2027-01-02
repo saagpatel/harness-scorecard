@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 
 from harness_scorecard.claims import (
+    _SHELL_COMMAND_RE,
     Claim,
     ClaimClass,
     ClaimStatus,
@@ -358,6 +359,49 @@ class TestCodexClaimsAudit(unittest.TestCase):
             config = build_harness(Path(tmp), rules={"r.md": text}, hook_scripts={"g.sh": guard})
             finding = self.by_text(audit_claims(config), "--no-verify")
             self.assertIs(finding.status, ClaimStatus.ENFORCED_HOOK)
+
+    def test_git_inside_a_path_is_no_command(self):
+        for path in (".git/hooks", ".git/config", ".git/hooks/pre-commit", "sub/.git/hooks"):
+            guard = GIT_GUARD.replace("git push.*(main|master)", f"tee {path}")
+            text = f"# X\n\n## Hard-Deny\n\n- Never write to `{path}`.\n"
+            for matcher, expected in (
+                ("Bash", ClaimStatus.PROSE_ONLY),
+                ("Bash|Edit|Write", ClaimStatus.ENFORCED_HOOK),
+            ):
+                with self.subTest(path=path, matcher=matcher):
+                    with tempfile.TemporaryDirectory() as tmp:
+                        config = build_codex_harness(
+                            Path(tmp),
+                            agents_md=text,
+                            hook_scripts={"g.sh": guard},
+                            hook_matcher=matcher,
+                        )
+                        finding = self.by_text(audit_claims(config), path)
+                    self.assertIs(finding.status, expected)
+            with tempfile.TemporaryDirectory() as tmp:
+                config = build_harness(
+                    Path(tmp), rules={"r.md": text}, hook_scripts={"g.sh": guard}
+                )
+                self.assertIs(
+                    self.by_text(audit_claims(config), path).status, ClaimStatus.PROSE_ONLY
+                )
+
+    def test_git_as_a_command_word(self):
+        for span, command in (
+            ("git", True),
+            ("git push", True),
+            ("cd x && git push", True),
+            ("x;git push", True),
+            ("rm -rf", True),
+            (".git", False),
+            (".git/hooks", False),
+            ("cat .git/config", False),
+            ("bin/git", False),
+            ("git/hooks", False),
+            ("git-lfs", False),
+        ):
+            with self.subTest(span=span):
+                self.assertEqual(bool(_SHELL_COMMAND_RE.search(f"Never `{span}` here")), command)
 
     def test_a_secret_folder_still_needs_every_reading_tool_in_claude_code(self):
         guard = CODEX_PATH_GUARD
