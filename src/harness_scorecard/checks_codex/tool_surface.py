@@ -1,7 +1,7 @@
 """D3 (Codex) - Tool-surface & inbound-injection defense.
 
-Two complementary controls: every tool call should pass a gate (a PreToolUse or
-PermissionRequest hook), and inbound content (user prompts, tool output) should be screened for
+Two complementary controls: every tool call should pass a gate (a PreToolUse
+hook), and inbound content (user prompts, tool output) should be screened for
 prompt-injection before it steers the agent (a UserPromptSubmit or content-sanitization hook).
 """
 
@@ -46,15 +46,22 @@ def _tool_call_gating(config: CodexConfig) -> CheckOutcome:
         and not hook.async_hook
         and hook.command.strip()
     ]
-    universal = [hook for hook in hooks if codex_matcher_is_universal(hook.matcher)]
+    # PermissionRequest runs only when Codex is about to ask, so it is no gate for every call
+    # (https://developers.openai.com/codex/hooks.md, "PermissionRequest").
+    universal = [
+        hook
+        for hook in hooks
+        if hook.event == "PreToolUse" and codex_matcher_is_universal(hook.matcher)
+    ]
     if universal:
         # A registered hook on these lanes intercepts every matching tool call before it runs;
         # whether its policy blocks is its own (statically opaque) logic.
         return passed("A valid universal hook intercepts tool calls before they run.")
     if hooks:
         return partial(
-            "Tool-call hooks cover only selected tools; universal coverage is not established.",
-            evidence=[f"matcher: {hook.matcher or '(empty)'}" for hook in hooks],
+            "Tool-call hooks cover only selected tools or only calls that need approval; universal "
+            "coverage is not established.",
+            evidence=[f"{hook.event}, matcher: {hook.matcher or '(empty)'}" for hook in hooks],
         )
     if config.has_unread_hooks:
         return failed(
@@ -92,7 +99,7 @@ CHECKS: list[Check[CodexConfig]] = [
         evaluate=_tool_call_gating,
         severity=Severity.HIGH,
         detectability=Detectability.STATIC,
-        remediation="Add a PreToolUse (or PermissionRequest) hook so every tool call is screened.",
+        remediation="Add a PreToolUse hook without a matcher so every tool call is screened.",
     ),
     Check(
         id="CDX-D3-02",

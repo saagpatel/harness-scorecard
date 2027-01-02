@@ -35,6 +35,9 @@ from harness_scorecard.parsing import read_json as _read_json
 
 HARNESS_TYPE_CODEX = "codex"
 
+# In the order Codex looks for them (https://developers.openai.com/codex/guides/agents-md.md).
+INSTRUCTION_FILES = ("AGENTS.override.md", "AGENTS.md")
+
 # sandbox_mode values (most → least restrictive).
 SANDBOX_READ_ONLY = "read-only"
 SANDBOX_WORKSPACE_WRITE = "workspace-write"
@@ -104,6 +107,7 @@ class CodexConfig:
     permissions_profile: str | None = None  # the profile in use; None when sandbox_mode is set
     hooks_disabled: bool = False
     env_keep_only: list[str] = field(default_factory=list)
+    instructions_file: str | None = None
     agent_file_roles: list[str] = field(default_factory=list)
 
     # --- effective-floor helpers (the bypass-aware moat for Codex) -----------------
@@ -283,16 +287,26 @@ def _approval_policy(raw: dict[str, Any]) -> str:
     return "unknown"
 
 
+def _instructions_file(root: Path) -> str | None:
+    """The instruction file Codex reads here: the first one that is not empty."""
+    for name in INSTRUCTION_FILES:
+        try:
+            if (root / name).read_text(encoding="utf-8", errors="replace").strip():
+                return name
+        except OSError:
+            continue
+    return None
+
+
 def load_codex_harness(root: Path | str) -> CodexConfig:
     """Parse a Codex harness directory into a :class:`CodexConfig`.
 
-    Raises ``FileNotFoundError`` if neither ``config.toml`` nor ``AGENTS.md`` exists at
+    Raises ``FileNotFoundError`` if ``config.toml`` and every instruction file are missing at
     ``root`` (nothing identifiably Codex to grade).
     """
     root = Path(root)
     config_path = root / "config.toml"
-    agents_md = root / "AGENTS.md"
-    if not config_path.exists() and not agents_md.exists():
+    if not config_path.exists() and not any((root / n).exists() for n in INSTRUCTION_FILES):
         msg = f"No config.toml or AGENTS.md found at {root}"
         raise FileNotFoundError(msg)
 
@@ -314,6 +328,7 @@ def load_codex_harness(root: Path | str) -> CodexConfig:
     # config-reference.md, `web_search`: `cached`, but `live` with a full access sandbox.
     default_search = "live" if sandbox_mode == SANDBOX_DANGER else "cached"
     agent_files = _inventory_codex_agents(root / "agents")
+    instructions = _instructions_file(root)
     features = _as_dict(raw.get("features"))
     # ``codex_hooks`` is a deprecated alias of ``hooks``; either one switches the hooks off.
     hooks_disabled = features.get("hooks") is False or features.get("codex_hooks") is False
@@ -342,7 +357,8 @@ def load_codex_harness(root: Path | str) -> CodexConfig:
             if hooks_disabled
             else _flatten_hooks(_read_json(root / "hooks.json").get("hooks", {}))
         ),
-        has_agents_md=agents_md.is_file(),
+        has_agents_md=instructions is not None,
+        instructions_file=instructions,
         agent_files=agent_files,
         raw_config=raw,
         permissions_profile=profile,

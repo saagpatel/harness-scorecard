@@ -68,6 +68,9 @@ All notable changes to Harness Scorecard are documented here. The format follows
   - One limit for subagents is enough for CDX-D7-01, also under its new name
     `max_concurrent_threads_per_session`. A role's own `approval_policy` no longer fails CDX-D7-02,
     because Codex ignores it. Reviewer roles in `agents/*.toml` count for CDX-D6-02.
+  - `PermissionRequest` hooks alone are PARTIAL in CDX-D3-01, because they run only when Codex is about
+    to ask. A `PreCompact` hook counts for CDX-D8-02.
+  - `AGENTS.override.md` is read before `AGENTS.md`, and an empty file does not count (CDX-D5-02).
   - Session history counts as saved unless `persistence = "none"`.
   - `hooks_enabled` is not a Codex setting and is ignored.
   - The advice no longer names `approval_policy = "untrusted"`, which Codex has retired.
