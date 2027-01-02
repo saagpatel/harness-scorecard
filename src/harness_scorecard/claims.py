@@ -132,8 +132,11 @@ _PROHIBITION_RE = re.compile(
     r"do(?:es)? not|don't|requires? (?:an? )?(?:approval )?token)\b"
 )
 _CODE_SPAN_RE = re.compile(r"`([^`]+)`")
-# A command in a code span: git, or anything with a flag. Only a shell can run it.
-_SHELL_COMMAND_RE = re.compile(r"`[^`]*(?:\bgit\b|(?<![\w-])--?[a-zA-Z])[^`]*`")
+# A command in a code span: the word git (not a path such as .git/hooks), or anything with a flag.
+# Only a shell can run it.
+_SHELL_COMMAND_RE = re.compile(
+    r"`(?:(?:[^`]*[\s;&|(])?git(?=[\s`])|[^`]*(?<![\w-])--?[a-zA-Z])[^`]*`"
+)
 _PATH_TOKEN_RE = re.compile(r"~/[\w./-]+|\$HOME[\w./-]*|/(?:Users|home)/[\w./-]+")
 _FLAG_TOKEN_RE = re.compile(r"--?[a-zA-Z][a-zA-Z-]+")
 _HARD_DENY_HEADING_RE = re.compile(r"(?i)hard[- ]deny")
