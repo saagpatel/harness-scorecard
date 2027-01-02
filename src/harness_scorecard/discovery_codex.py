@@ -112,6 +112,12 @@ _SECRET_ENV_SAMPLES = (
     "APIKEY",
     "ACCESS_TOKEN",
     "SSH_PRIVATE_KEY",
+    "VAULT_TOKEN",
+    "CARGO_REGISTRY_TOKEN",
+    "TF_VAR_DB_PASSWORD",
+    "TF_TOKEN_APP_TERRAFORM_IO",
+    "SUPABASE_SERVICE_ROLE_KEY",
+    "DD_API_KEY",
 )
 
 
@@ -291,8 +297,13 @@ def _keeps_a_secret(pattern: str) -> bool:
     """Whether a keep-list pattern lets a secret through, or cannot be read.
 
     Codex documents ``*`` and ``?`` and ignores case (config-advanced.md, "Shell environment
-    policy"). Any other special character counts as unreadable.
+    policy"). Beside them any other special character counts as unreadable. Without them the
+    pattern is a plain name, such as ``ProgramFiles(x86)``.
     """
+    if not pattern:
+        return True
+    if not set(pattern) & set("*?"):
+        return bool(_SECRET_ENV_HINT.search(pattern)) or pattern.upper() in _SECRET_ENV_SAMPLES
     if not re.fullmatch(r"[\w*?]+", pattern):
         return True
     if _SECRET_ENV_HINT.search(pattern):

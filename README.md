@@ -120,7 +120,7 @@ use a version tag to select a specific release:
 
 ```yaml
 - uses: saagpatel/harness-scorecard@v1
-# - uses: saagpatel/harness-scorecard@v1.13.0
+# - uses: saagpatel/harness-scorecard@v1.15.0
 ```
 
 ## Usage
@@ -411,7 +411,7 @@ with `approval_policy = "never"`. Console, JSON, HTML, SARIF, and summary scorec
 
 ## Status
 
-Version 1.14.0 uses rubric 1.9.0. This checkout uses rubric 1.9.4.
+Version 1.15.0 uses rubric 1.9.4.
 `harness-scorecard --version` shows both the installed package version and its rubric.
 CI tests Python 3.12 through 3.15.
 

@@ -4,9 +4,133 @@ All notable changes to Harness Scorecard are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.15.0] - 2027-01-01
+
+This release follows 1.13.1. Version 1.14.0 was prepared on December 24, 2026 and never released
+(see its entry below). Everything in it is part of 1.15.0.
+
+### Your grade can change, in both directions
+
+Nothing has to change on your side for that. The rubric moves from 1.4.0 (in 1.13.1) to
+**1.9.4**: some settings earned credit that Claude Code or Codex does not act on, and some that do
+protect you earned none. No check and no weight was added, and one check was removed.
+
+- **If you install the package** and gate with `--min-grade`, scan with 1.15.0 before you move to it.
+- **If you use the Action as `saagpatel/harness-scorecard@v1`**, you move on your own as soon as the
+  `v1` tag moves. To try it first, pin `@v1.13.1` until you have scanned with 1.15.0.
+- **If you compare with a saved baseline**, save it again with 1.15.0. Against a baseline from 1.13.1
+  the job can fail although nothing got worse. `diff` warns when two reports used different rubrics.
+
+**Secret folders (HS-D1-01): these rules count less now.** 1.13.1 accepted any deny rule that
+contained the folder's name. 1.15.0 asks whether a `Read` rule covers the whole folder at its usual
+place. Rules that do protect something can lose credit too, if they protect only a part:
+
+| Rule in `permissions.deny` | What it does in Claude Code | 1.13.1 | 1.15.0 |
+|---|---|---|---|
+| `Read(~/.ssh/**)`, `Read(~/.ssh)` | protects the folder | counts | counts |
+| `Read(//Users/alex/.ssh/**)` | protects the folder | counts | counts |
+| `Read`, `Read(*)` | blocks all reading | does not count | counts |
+| `Read(/Users/alex/.ssh/**)` | looks next to your settings, so protects nothing | counts | does not count |
+| `Read($HOME/.ssh/**)`, `Read(**/.ssh/**)` | looks below the current folder, so misses your home folder | counts | does not count |
+| `Read(~/.ssh/id_*)`, `Read(~/.aws/credentials)` | protects some files in the folder | counts | does not count |
+| `Read(~/.op/**)`, `Read(~/.1password/**)` | protects another 1Password folder | counts | does not count |
+| `Read(**/.env)` with `Read(**/.env.*)` | protects both kinds of file | counts | counts |
+| `Read(~/**/.env*)` | protects `.env` files in your home folder only | counts | does not count |
+
+The six places are `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/op`, `~/.config/gcloud` and `.env` files.
+Write one rule for each whole folder, such as `Read(~/.config/op/**)`, and `Read(**/.env*)`. With some of the six covered the check is PARTIAL. With none it fails and **caps the
+grade at D**, so a setup with six narrow rules can go from A to D.
+
+The check still has limits. It can't tell whose home folder is meant when you scan a copy of a setup
+outside that home, and it ignores `Read(!...)` rules that take a path out again. The
+[rubric](https://github.com/saagpatel/harness-scorecard/blob/main/docs/rubric.md) lists them under HS-D1-01.
+
+**Your grade can go down** because these no longer earn full credit.
+
+In Claude Code:
+
+- hooks while `disableAllHooks` is true;
+- hooks before a tool call (`PreToolUse`, `PermissionRequest`) that are marked `async`. Other `async`
+  hooks, such as `Stop`, still count, although they can't block either;
+- a hook matcher that does not fire for the tool: the wrong case (`bash` for `Bash`), a longer name
+  (`NotebookEdit` for `Edit`), or a plain `mcp__`, which is an exact name and matches no tool. Write
+  `mcp__.*`. A broken regex such as `Bash[` counts nowhere, not even on events that ignore matchers;
+- protection of the harness's own settings that leaves out Bash, Edit or Write (HS-D5-01);
+- a skill-install gate without a declared provenance rule (HS-D9-01);
+- a deny rule for the wrong tool: `Bash(cat ~/.ssh/**)`, `Edit(...)` or `Write(...)` where a `Read` rule
+  is needed, `PowerShell(...)` or `WebFetch(...)` where a `Bash` rule is needed, or a mistyped name such
+  as `Reed(...)`;
+- a rule for the token store or a wallet (HS-D1-04, HS-D1-06) that starts with `/Users/`, `/home/` or
+  `$HOME/`, or with `!`;
+- a claim in your rule files (HS-D5-04) that only a deny rule with one leading slash backs, or a hook
+  that does not run before the tool call, such as `Stop`, or not for the tools the claim is about.
+
+In Codex:
+
+- hooks that are switched off with `[features] hooks = false` or its old name `codex_hooks`;
+- hooks before a tool call that are marked `async`;
+- a tool hook that covers only some tools (CDX-D3-01). An empty or missing matcher, `*` and a
+  regex such as `.*` count as "all tools". A `PermissionRequest` hook alone is PARTIAL too, because it
+  runs only when Codex is about to ask;
+- an empty `AGENTS.md` (CDX-D5-02), which Codex skips;
+- injection screening on prompts only, now PARTIAL, or on `PreToolUse` only, now a fail, because tool
+  results arrive later, at `PostToolUse` (CDX-D3-02);
+- protection of the harness's own settings that leaves out Bash or file edits (CDX-D5-01, CDX-D5-03);
+- a sandbox or approval value the scorecard does not know. It no longer counts as protection
+  (CDX-D4-01, CDX-D5-01), and a check that rests on it can become UNKNOWN;
+- `default_permissions` without `sandbox_mode`. 1.13.1 did not read it. A profile with full access fails
+  the sandbox checks, and **any profile you defined yourself** makes them UNKNOWN, because the scorecard
+  does not read what it allows. That can cost a grade. With `sandbox_mode` in the same file Codex does
+  not use the profile, and neither does the scorecard;
+- **no line `ignore_default_excludes = false`** (CDX-D1-01), now PARTIAL. Without it Codex passes variables
+  such as `GITHUB_TOKEN` on to every command, and 1.13.1 said the opposite. `inherit = "none"` or `"core"`
+  is enough too, and so is a list of names to keep if none of its patterns matches one of a fixed set of
+  secret names. A list of `PATH` and `HOME` counts, one with `*_*` or `AWS_*` does not. The cap at D
+  still needs `ignore_default_excludes = true` or a secret in `set`;
+- full access without a `web_search` line (CDX-D2-02), because web search is live then.
+
+**Your grade can go up** because these now earn credit or no longer cost any:
+
+- a deny rule for the whole `Read` or `Bash` tool (`Read`, `Read(*)`, `Bash`, `Bash(*)`), and a name
+  with `*` that matches the tool, such as `*McpResource*` in HS-D2-02;
+- capital letters no longer matter inside a deny rule: `MetaMask` counts for HS-D1-06 and `~/.SSH` for
+  HS-D1-01. This also holds for `Bash(GIT PUSH *)`, where Claude Code's documentation does not say
+  whether it ignores case, so write commands the way they are typed;
+- a hook matcher that fires for the tool without spelling it out, such as `.*` or `B.*`, and lists with
+  spaces such as `Edit, Write` or `Edit | Write` in every check;
+- a `core-guard` hook on Bash counts for destructive database commands and force pushes
+  (HS-D4-03, HS-D4-05);
+- in Codex: a list of names to keep that lets no secret name through, such as `PATH` and `HOME`, also with
+  `ignore_default_excludes = true` (CDX-D1-01);
+- in Codex: a limit for subagents (CDX-D7-01). `max_concurrent_threads_per_session`, its old name
+  `max_threads` or `enabled = false` is enough; `max_depth` is no longer asked for. Without a limit the
+  check is UNKNOWN instead of a fail, because Codex does not say which default it chooses;
+- in Codex: saved session history without a `[history]` line (CDX-D9-02), because Codex saves it by
+  default; a reviewer role in `agents/*.toml` (CDX-D6-02); a `PreCompact` hook (CDX-D8-02); a role with its own `approval_policy`
+  (CDX-D7-02), which Codex ignores; and the home folder as a writable root (CDX-D5-01), because
+  `~/.codex` stays read-only there;
+- in Codex: injection screening on `PostToolUse` for all tools by a hook that is not `async`, a fail
+  before, is PARTIAL on its own and a pass together with prompt screening (CDX-D3-02);
+- HS-D10-03 is gone. It read a local activity database from the author's own setup. Without that
+  database it never counted, so for almost everybody this changes nothing.
+
+UNKNOWN results are shown and left out of the score.
+
+### Scans that now stop instead of printing a grade
+
+- A `settings.json`, `settings.local.json`, `hooks.json` or `config.toml` that can't be read or is
+  broken, or a JSON one that is not an object, ends the scan with exit 2. 1.13.1 graded most such files
+  as if they were empty. Wrong types under single keys are not refused, except for some keys with
+  `--effective`.
+- So does a settings file or `hooks.json` that contains `NaN` or `Infinity`. A Codex `hooks.json` is
+  not read, and so not checked, while Codex hooks are switched off in `config.toml`.
+- `fleet` exits 2 when one of the folders could not be graded. It still prints the others.
+- A report that cannot be written ends with exit 2.
+- The GitHub Action fails on every unexpected exit code. 1.13.1 reported that the minimum grade was
+  met for any code other than 0, 1 and 2, an interrupted scan for example.
 
 ### Added
+
 - `scan PROJECT --effective` (with `--home DIR`) grades your home setup after a project's
   overrides (hooks off, deny rules, a differing env, `worktree` or skill-catalog value) and names
   each applied change, the most weakening one, what was not counted and what was not read.
@@ -15,75 +139,49 @@ All notable changes to Harness Scorecard are documented here. The format follows
 - With `--effective`, only the home folder's `settings.json` counts. Its `settings.local.json` is
   read by Claude Code only in sessions started in the home folder, so it earns nothing and the
   report says so. A home folder that has only the local file is refused.
-- `--effective` refuses a home or project settings file with a wrong value type under a key it
-  uses. It does not check Claude Code's full settings schema, and the report says that.
+- `--effective` refuses a home or project settings file with a wrong value type under most keys it
+  uses, but not all: a hook with `"async": "true"` as text is read as not `async`. It does not check
+  Claude Code's full settings schema, and the report says that.
+- `diff` warns when the two reports used different rubrics, in text and in JSON.
 
 ### Fixed
 
-- **Read and Edit deny paths are anchored as Claude Code documents them. Your grade may change.**
+- **Read and Edit deny paths are anchored as Claude Code documents them.**
   `/Users/alex/.ssh/**` is relative to the settings source, not absolute, and no longer counts as
   protecting the home folder in HS-D1-01, HS-D1-04, HS-D1-06 and the claims audit (HS-D5-04). Nor
   do `$HOME/...` and `${HOME}/...`. In HS-D1-01 `**/.ssh/**` no longer counts for a home folder,
-  nor `/**/.env*` in the scanned folder for `.env` files, and `*` no longer spans folders. The
-  absolute form `//Users/alex/.ssh/**` now counts there, as do `//**/.env*`, a bare `.env*` and a folder without
-  a wildcard (`~/.ssh`). An absolute rule must reach the scanned home when that is known. Write
-  `~/.ssh/**` or `//Users/alex/.ssh/**`. Codex grading is unchanged.
-- **`hooksEnabled: false` no longer turns hooks off for a Claude Code harness.** It is not a Claude
-  Code setting; `disableAllHooks` is.
-- **`NaN` and `Infinity` in a settings file or `hooks.json` are refused (exit 2) in every scan.**
-  They are not JSON, but such a file used to be graded, and `NaN` could even raise the score. This
-  holds for Claude Code and Codex folders.
+  nor `/**/.env*` in the scanned folder for `.env` files, and `*` stays within one folder name.
+  `//**/.env*`, a bare `.env*` and a folder without a wildcard (`~/.ssh`) count. An absolute rule
+  must reach the scanned home when that is known. Upper and lower case are treated alike, so on a
+  case-sensitive disk a rule for a folder that differs only in case can still count. Codex grading
+  is not affected by this item.
 - A `Read(!...)` or `Edit(!...)` deny rule, which only takes paths out of other rules, no longer
   passes HS-D1-04 or HS-D1-06 or backs a claim.
 - Reports shorten the home folder to `~` also when `HOME` is a symbolic link and the path is
   given or resolved under its real location, and when a full stop follows the path.
-
-- **A deny rule for a whole tool counts in every form Claude Code documents. Your grade may rise.**
-  `ListMcpResourcesTool` and `ReadMcpResourceTool` now pass HS-D2-02 without `(*)` too. In the same
-  way `Read`, `Read(*)` and `R*` count in every check that looks for a `Read` deny rule, and `Bash`,
-  `Bash(*)` and `B*` in every check that looks for a `Bash` deny rule. A name with `*` counts only
-  for the tools it matches, and a name that matches no tool, such as `Reed`, earns nothing there.
-  The claims audit (HS-D5-04) is unchanged: it compares words and does not check the tool's name.
-
-- **Claude Code hook matchers are read as Claude Code documents them. Your grade may change.** A
-  matcher of only letters, digits, `_`, `-`, spaces, `,` and `|` is a list of exact names. `Edit, Write`
-  and `Edit | Write` now count like `Edit|Write`. A name counts only for exactly that tool:
-  `mcp__memory` matches no tool, so write `mcp__memory__.*`. Any other character makes a regex, as
-  before.
-- **In Codex a matcher for `apply_patch`, `Edit` or `Write` covers every file edit**, because these are
-  three names of one tool. `Bash|apply_patch` now passes CDX-D5-01 and CDX-D5-03.
-- **`[features] hooks = false` switches Codex hooks off** in every check. Until now only its old name
-  `codex_hooks` did, so switched-off hooks still earned credit.
-
-- **Codex settings are read as Codex's own pages describe them (January 1, 2027). Your grade may
-  change.**
-  - `sandbox_mode` wins over `default_permissions`, as in 1.13.1. `danger-full-access` there never
-    counts as a sandbox, whatever profile stands beside it.
-  - Codex filters secret-looking environment variables only with `ignore_default_excludes = false`.
-    Without that line CDX-D1-01 is now PARTIAL instead of PASS, unless `inherit` is `"none"` or
-    `"core"` or you list the names to keep. Such a list counts only if none of its patterns can keep
-    a name such as `GITHUB_TOKEN`; `*_*` and `AWS_*` do not count. The D cap still needs `true` or a secret in `set`.
-  - With full access and no `web_search` line, web search is live, and CDX-D2-02 fails.
-  - `.*` and `^.*$` count as matchers for every tool in CDX-D3-01 and CDX-D3-02.
-  - The home folder as a writable root no longer fails CDX-D5-01: `~/.codex` stays read-only there.
-  - One limit for subagents is enough for CDX-D7-01, also under its new name
-    `max_concurrent_threads_per_session`. A role's own `approval_policy` no longer fails CDX-D7-02,
-    because Codex ignores it. Reviewer roles in `agents/*.toml` count for CDX-D6-02.
-  - `PermissionRequest` hooks alone are PARTIAL in CDX-D3-01, because they run only when Codex is about
-    to ask. A `PreCompact` hook counts for CDX-D8-02.
-  - `AGENTS.override.md` is read before `AGENTS.md`, and an empty file does not count (CDX-D5-02).
-  - Session history counts as saved unless `persistence = "none"`.
-  - `hooks_enabled` is not a Codex setting and is ignored.
-  - The advice no longer names `approval_policy = "untrusted"`, which Codex has retired.
+- **The PyPI upload right is separate from tests and builds.** Only the last job of the release
+  workflow holds it, and it runs no code from this repository.
+- **A deny rule for a whole tool counts in every form Claude Code documents:** `Read`, `Read(*)` and
+  a name with `*` such as `R*`. This holds for `ListMcpResourcesTool` and `ReadMcpResourceTool`
+  (HS-D2-02) and for every check that looks for a `Read` or `Bash` deny rule. A name with `*` counts
+  only for the tools it matches, and a name that matches no tool, such as `Reed`, earns nothing
+  there. The claims audit (HS-D5-04) still compares words only and does not check the tool's name, so
+  it can credit a rule with a mistyped one. 1.13.1 does the same.
+- **Hook matchers are read by each product's own documented rule.** In Claude Code a matcher of only
+  letters, digits, `_`, `-`, spaces, `,` and `|` is a list of exact names, and any other character makes
+  it a regex. In Codex every matcher is a regex, and `apply_patch`, `Edit` and `Write` are three names
+  of one tool, so a matcher for any of them covers every file edit.
+- **`[features] hooks = false` switches Codex hooks off** in every check.
+- **`AGENTS.override.md` is read before `AGENTS.md`**, as Codex does. Its hard-deny claims are the ones
+  that CDX-D5-04 checks.
 - **Hooks written in Codex's `config.toml` are still not read, and the report now says so** instead of
   calling the tools ungoverned.
-- **A hard-deny claim needs a guard only on the tools that can do it** (HS-D5-04, CDX-D5-04). A claim
-  about a command, such as `--no-verify`, needs the shell only. In Codex a claim about reading needs
-  the shell only, because Codex has no separate tool for reading.
-- HS-D1-01 counts deny rules for `.env` files together: `Read(**/.env)` with `Read(**/.env.*)`
-  passes. `Read(./**/.env*)` counts like `Read(**/.env*)`.
-- HS-D5-01 names the guards that are missing and no longer mentions a read guard that is not there.
-- The GitHub Action's message for exit 2 also names a broken config file and an unwritable report.
+- The advice for Codex no longer names `approval_policy = "untrusted"`. Codex has retired that value, and
+  it can keep Codex from starting. A file that still has it passes CDX-D4-03 as before.
+- HS-D5-01 names exactly the guards that are missing.
+- The GitHub Action's message for exit 2 names a broken config file and an unwritable report too.
+
+The entry for 1.14.0 below holds the remaining fixes in detail.
 
 ### Known limits
 
@@ -93,19 +191,35 @@ All notable changes to Harness Scorecard are documented here. The format follows
   although it never asks anyone. 1.13.1 does the same.
 - `[features] web_search_request`, Codex's old switch for live web search, is not read. 1.13.1 does
   not read it either.
+- A list of names to keep is tried only against a fixed set of secret names and the words `KEY`, `SECRET`,
+  `TOKEN`, `PASSWORD` and `CREDENTIAL` standing by themselves. What both miss counts as a filter, even with
+  `ignore_default_excludes = true`: patterns with an unusual beginning or ending, such as `MYAPP_*` or
+  `*_ID`, and unusual names written out, such as `OPENAI_APIKEY`. In these cases the grade can be better
+  than it should be and better than in 1.13.1, which gave D.
+- A rule in your files that names a command in code marks counts as a rule about the shell, and so does one
+  with the word "git" in the text between two code marks. A guard on Bash alone then backs it, even if the
+  rule also forbids editing a file. 1.13.1 does the same.
+- A `PermissionRequest` hook can back a hard-deny claim (CDX-D5-04), although it never runs with
+  `approval_policy = "never"`. 1.13.1 does the same.
+- Codex `.rules` files, `[otel]` and hooks from plugins are not read. That can only lower a grade.
 
-Rubric version: **1.9.4**. No checks or weights were added or changed.
+## [1.14.0] - never released
 
-## [1.14.0] - 2026-12-24
+Prepared on December 24, 2026. There is no `v1.14.0` tag, no GitHub release and no package on PyPI.
+A copy installed straight from `main` between December 24 and the release of 1.15.0 calls itself
+1.14.0, with a rubric from 1.9.0 to 1.9.4. If `harness-scorecard --version` prints 1.14.0, replace
+the copy with 1.15.0.
 
-**Why your grade may drop.** This release moves the rubric from 1.4.0 (what 1.13.1 shipped) to
-1.9.0. Several PASS conditions are stricter, so a harness that earned a letter before can earn
-a lower one now with no change on your side. Examples: a deny rule only counts when its path
-pattern covers the files; async or disabled hooks no longer count as blocking controls;
-protecting config writes needs Bash, Edit and Write coverage; unknown Codex sandbox values
-no longer imply protection; `approval_policy = "on-request"` earns PARTIAL. Some checks were
-removed, which can move Codex grades either way. If you gate CI with `--min-grade`, run a
-scan on the new version before you move to it, and use `diff` (it now warns when rubrics differ).
+Copies with rubric 1.9.0 give wrong grades. Their secret-folder check read absolute paths the wrong
+way round: it accepted `/Users/alex/.ssh/**`, which protects nothing, and refused
+`//Users/alex/.ssh/**`, which does protect the folder, so someone with only correct `//` rules
+dropped to D. They also took `hooksEnabled: false`, which is not a Claude Code setting, for
+"hooks off". Copies with rubric 1.9.1 or newer, and 1.15.0, have both repairs. 1.13.1 accepts both
+forms of the path, because it only looks for the folder's name, and ignores `hooksEnabled`.
+
+The list below is kept as a record of the work. It compares development versions, not releases:
+CDX-D7-03, CDX-D7-04, CDX-D7-05 and the routing monitor were added and removed again after 1.13.1, so
+no released version had them and their removal moves no grade.
 
 ### Fixed
 
